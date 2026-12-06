@@ -1,0 +1,7 @@
+packages:
+  - 'apps/*'
+
+allowBuilds:
+  '@google/genai': true
+  '@parcel/watcher': true
+  protobufjs: true

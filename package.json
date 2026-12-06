@@ -6,7 +6,7 @@
   "scripts": {
     "lint": "echo \"No lint configured yet\"",
     "build": "echo \"No build configured yet\"",
-    "dev": "concurrently -n SERVER,WEB -c blue,green \"pnpm --filter server start:dev\" \"pnpm --filter web dev\""
+    "dev": "concurrently -n SERVER,WEB -c blue,green \"corepack pnpm --filter server start:dev\" \"corepack pnpm --filter web dev\""
   },
   "devDependencies": {
     "concurrently": "^9.2.1",
