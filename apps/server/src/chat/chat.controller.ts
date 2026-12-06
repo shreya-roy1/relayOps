@@ -1,21 +1,38 @@
-import { Body, Controller, Post, Res } from '@nestjs/common';
+import { Body, Controller, Get, Post, Res } from '@nestjs/common';
 import type { Response } from 'express';
-import { ChatService } from './chat.service';
+import { AgentService } from '../agent/agent.service';
+import { RagService } from '../rag/rag.service';
+import type { RetrievalStrategy } from '../rag/rag.types';
 
 type ChatStreamBody = {
   prompt: string;
+  strategy?: RetrievalStrategy;
+  topK?: number;
+  alpha?: number;
 };
 
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly agentService: AgentService,
+    private readonly ragService: RagService,
+  ) {}
+
+  @Get('status')
+  getStatus() {
+    return {
+      status: 'ok',
+      agentMode: this.agentService.getMode(),
+      embeddingMode: this.ragService.getEmbeddingMode(),
+      indexedDocuments: this.ragService.listDocuments().length,
+    };
+  }
 
   @Post('stream')
   async stream(
     @Body() body: ChatStreamBody,
     @Res() res: Response,
   ): Promise<void> {
-    const prePromt = ''; // Optional preface that sets the assistant’s role/tone (e.g. "You are a technical support engineer.").
     const prompt = (body?.prompt ?? '').trim();
     if (!prompt) {
       res.status(400).json({ message: 'prompt is required' });
@@ -25,21 +42,24 @@ export class ChatController {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
-
-    // Optional: helps proxies flush
     res.flushHeaders?.();
 
     try {
-      for await (const token of this.chatService.streamText(
-        prePromt + ' ' + prompt,
-      )) {
-        // SSE format: "data: ...\n\n"
-        res.write(`data: ${JSON.stringify({ token })}\n\n`);
+      for await (const event of this.agentService.streamResponse({
+        prompt,
+        strategy: body.strategy,
+        topK: body.topK,
+        alpha: body.alpha,
+      })) {
+        res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
       }
-
       res.end();
     } catch (error: unknown) {
-      console.error(error);
+      const message =
+        error instanceof Error ? error.message : 'Unexpected streaming error';
+      res.write(
+        `event: error\ndata: ${JSON.stringify({ type: 'error', message })}\n\n`,
+      );
       res.end();
     }
   }
