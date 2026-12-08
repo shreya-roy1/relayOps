@@ -9,6 +9,14 @@ export default defineConfig({
         target: 'http://localhost:3000',
         changeOrigin: true,
       },
+      '/rag': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
+      '/eval': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
     },
   },
 });

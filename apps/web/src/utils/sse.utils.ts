@@ -29,9 +29,19 @@ export function parseSseLines(buffer: string): {
 
     try {
       const payload = JSON.parse(dataStr);
+      const kind = payload?.type ?? eventName;
 
-      if (eventName === 'done') {
-        events.push({ type: 'done' });
+      if (kind === 'trace' && payload?.step) {
+        events.push({ type: 'trace', step: payload.step });
+      } else if (kind === 'citations' && Array.isArray(payload?.citations)) {
+        events.push({ type: 'citations', citations: payload.citations });
+      } else if (kind === 'done') {
+        events.push({ type: 'done', metadata: payload?.metadata });
+      } else if (kind === 'error') {
+        events.push({
+          type: 'error',
+          message: payload?.message ?? 'Unexpected SSE error',
+        });
       } else if (typeof payload?.token === 'string') {
         events.push({ type: 'token', token: payload.token });
       } else {

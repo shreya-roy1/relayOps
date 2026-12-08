@@ -1,44 +1,76 @@
-import type { Message } from './../types/chat.types';
 import { useRef, useState } from 'react';
+import type {
+  AgentTraceStep,
+  CitationItem,
+  DoneMetadata,
+  Message,
+  RetrievalStrategy,
+} from '../types/chat.types';
 import { parseSseLines } from '../utils/sse.utils';
 
 export function useChat() {
   const [input, setInput] = useState('');
+  const [strategy, setStrategy] = useState<RetrievalStrategy>('hybrid');
+  const [topK, setTopK] = useState<number>(4);
+  const [alpha, setAlpha] = useState<number>(0.6);
+
   const [messages, setMessages] = useState<Message[]>([
     {
       id: 'welcome',
       role: 'assistant',
-      content: 'Hello! How can I help you today?',
+      content:
+        'Welcome to SupplyChain Agentic RAG Studio. Ask about RFQ-2026-884 vendor landed costs, ERP stockout risks (SNS-TEMP-400, VALVE-IND-22, PKG-COLD-08), freight authorization rules, 3-way invoice tolerances, or cold-chain excursions.',
     },
   ]);
+
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
+  const [liveTrace, setLiveTrace] = useState<AgentTraceStep[]>([]);
+  const [liveCitations, setLiveCitations] = useState<CitationItem[]>([]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const send = async () => {
-    const prompt = input.trim();
+  const upsertTrace = (
+    list: AgentTraceStep[],
+    incoming: AgentTraceStep,
+  ): AgentTraceStep[] => {
+    const idx = list.findIndex((s) => s.id === incoming.id);
+    if (idx === -1) return [...list, incoming];
+    const next = [...list];
+    next[idx] = incoming;
+    return next;
+  };
+
+  const send = async (overridePrompt?: string) => {
+    const prompt = (overridePrompt ?? input).trim();
     if (!prompt || isStreaming) return;
 
     const userMessage: Message = {
-      id: Date.now().toString(),
+      id: `user-${Date.now()}`,
       role: 'user',
       content: prompt,
     };
 
     setMessages((prev) => [...prev, userMessage]);
-    setInput('');
+    if (!overridePrompt) setInput('');
     setStreamingContent('');
+    setLiveTrace([]);
+    setLiveCitations([]);
     setIsStreaming(true);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
+    let fullContent = '';
+    let collectedTrace: AgentTraceStep[] = [];
+    let collectedCitations: CitationItem[] = [];
+    let doneMetadata: DoneMetadata | undefined;
+
     try {
       const response = await fetch('/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt }),
+        body: JSON.stringify({ prompt, strategy, topK, alpha }),
         signal: controller.signal,
       });
 
@@ -48,23 +80,28 @@ export function useChat() {
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
-
       let buffer = '';
-      let fullContent = '';
 
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
-
         const parsed = parseSseLines(buffer);
         buffer = parsed.rest;
 
         for (const event of parsed.events) {
-          if (event.type === 'token') {
+          if (event.type === 'trace') {
+            collectedTrace = upsertTrace(collectedTrace, event.step);
+            setLiveTrace(collectedTrace);
+          } else if (event.type === 'citations') {
+            collectedCitations = event.citations;
+            setLiveCitations(collectedCitations);
+          } else if (event.type === 'token') {
             fullContent += event.token;
             setStreamingContent(fullContent);
+          } else if (event.type === 'done') {
+            doneMetadata = event.metadata;
           } else if (event.type === 'error') {
             fullContent += `\n\n[Error] ${event.message}`;
             setStreamingContent(fullContent);
@@ -72,26 +109,33 @@ export function useChat() {
         }
       }
 
-      if (fullContent) {
+      if (fullContent || collectedTrace.length > 0) {
         const assistantMessage: Message = {
-          id: Date.now().toString(),
+          id: `assistant-${Date.now()}`,
           role: 'assistant',
-          content: fullContent,
+          content: fullContent || 'Completed.',
+          trace: collectedTrace,
+          citations: collectedCitations,
+          metadata: doneMetadata,
         };
         setMessages((prev) => [...prev, assistantMessage]);
       }
     } catch (error: unknown) {
       if (error instanceof Error && error.name !== 'AbortError') {
-        const errorMessage: Message = {
-          id: Date.now().toString(),
-          role: 'assistant',
-          content: `Error: ${error.message}`,
-        };
-        setMessages((prev) => [...prev, errorMessage]);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `err-${Date.now()}`,
+            role: 'assistant',
+            content: `Error: ${error.message}`,
+          },
+        ]);
       }
     } finally {
       setIsStreaming(false);
       setStreamingContent('');
+      setLiveTrace([]);
+      setLiveCitations([]);
       abortControllerRef.current = null;
     }
   };
@@ -103,9 +147,17 @@ export function useChat() {
   return {
     input,
     setInput,
+    strategy,
+    setStrategy,
+    topK,
+    setTopK,
+    alpha,
+    setAlpha,
     messages,
     isStreaming,
     streamingContent,
+    liveTrace,
+    liveCitations,
     send,
     stop,
   };
