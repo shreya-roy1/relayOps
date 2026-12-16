@@ -1,6 +1,9 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
+import { parse as parseCsv } from 'csv-parse/sync';
+import { PDFParse } from 'pdf-parse';
+import { DatabaseService } from '../db/database.service';
 import { SEED_SUPPLY_CHAIN_CORPUS } from './seed-corpus';
 import type {
   RagChunk,
@@ -42,6 +45,7 @@ const STOPWORDS = new Set([
 ]);
 
 const HASH_DIM = 128;
+const RRF_K = 60;
 
 @Injectable()
 export class RagService implements OnModuleInit {
@@ -51,18 +55,41 @@ export class RagService implements OnModuleInit {
   private readonly genAI: GoogleGenAI | null;
   private readonly useGeminiEmbeddings: boolean;
 
-  constructor(private readonly configService: ConfigService) {
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly db: DatabaseService,
+  ) {
     const apiKey = this.configService.get<string>('GEMINI_API_KEY')?.trim();
     this.useGeminiEmbeddings = Boolean(apiKey);
     this.genAI = apiKey ? new GoogleGenAI({ apiKey }) : null;
   }
 
   async onModuleInit(): Promise<void> {
+    if (this.db.isEnabled()) {
+      const existing = await this.db.query<{ count: string }>(
+        'SELECT COUNT(*)::text AS count FROM rag_documents',
+      );
+      const count = Number(existing.rows[0]?.count ?? 0);
+      if (count === 0) {
+        for (const doc of SEED_SUPPLY_CHAIN_CORPUS) {
+          await this.ingestDocument(doc);
+        }
+        this.logger.log(
+          `Seeded ${SEED_SUPPLY_CHAIN_CORPUS.length} documents into Neon PostgreSQL`,
+        );
+      } else {
+        this.logger.log(
+          `Loaded ${count} existing documents from Neon PostgreSQL`,
+        );
+      }
+      return;
+    }
+
     for (const doc of SEED_SUPPLY_CHAIN_CORPUS) {
       await this.ingestDocument(doc);
     }
     this.logger.log(
-      `Seeded ${this.documents.size} documents (${this.chunks.length} chunks) using ${this.getEmbeddingMode()}`,
+      `Seeded ${this.documents.size} documents (${this.chunks.length} chunks) in-memory using ${this.getEmbeddingMode()}`,
     );
   }
 
@@ -72,8 +99,80 @@ export class RagService implements OnModuleInit {
       : 'deterministic-hash-128d';
   }
 
-  listDocuments(): RagDocument[] {
+  getStorageMode(): 'neon-pgvector' | 'in-memory' {
+    return this.db.isEnabled() ? 'neon-pgvector' : 'in-memory';
+  }
+
+  async listDocuments(): Promise<RagDocument[]> {
+    if (this.db.isEnabled()) {
+      const res = await this.db.query<{
+        id: string;
+        title: string;
+        category: string;
+        content: string;
+        chunk_count: number;
+        updated_at: Date;
+      }>(
+        'SELECT id, title, category, content, chunk_count, updated_at FROM rag_documents ORDER BY updated_at DESC',
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        category: r.category,
+        content: r.content,
+        chunkCount: r.chunk_count,
+        updatedAt: new Date(r.updated_at).toISOString(),
+      }));
+    }
     return Array.from(this.documents.values());
+  }
+
+  async ingestFile(params: {
+    buffer: Buffer;
+    originalname: string;
+    mimetype: string;
+    title?: string;
+    category?: string;
+  }): Promise<RagDocument> {
+    const ext = params.originalname.split('.').pop()?.toLowerCase() ?? '';
+    let extractedText = '';
+
+    if (ext === 'pdf' || params.mimetype === 'application/pdf') {
+      const parser = new PDFParse({ data: params.buffer });
+      try {
+        const result = await parser.getText();
+        extractedText = result.text?.trim() ?? '';
+      } finally {
+        await parser.destroy().catch(() => {});
+      }
+    } else if (ext === 'csv' || params.mimetype === 'text/csv') {
+      const rows = parseCsv(params.buffer.toString('utf-8'), {
+        columns: true,
+        skip_empty_lines: true,
+        trim: true,
+      }) as Array<Record<string, string>>;
+      extractedText = rows
+        .map((row, idx) => {
+          const pairs = Object.entries(row)
+            .map(([k, v]) => `${k}: ${v}`)
+            .join(' | ');
+          return `Row ${idx + 1}: ${pairs}`;
+        })
+        .join('\n\n');
+    } else {
+      extractedText = params.buffer.toString('utf-8').trim();
+    }
+
+    if (!extractedText) {
+      throw new Error(`No readable text extracted from ${params.originalname}`);
+    }
+
+    const baseName = params.originalname.replace(/\.[^.]+$/, '');
+    return this.ingestDocument({
+      title: params.title?.trim() || baseName,
+      category: params.category?.trim() || `Uploaded (${ext.toUpperCase() || 'DOC'})`,
+      content: extractedText,
+    });
   }
 
   async ingestDocument(input: RagDocumentInput): Promise<RagDocument> {
@@ -85,25 +184,21 @@ export class RagService implements OnModuleInit {
         .replace(/^-|-$/g, '') ||
       `doc-${Date.now()}`;
 
-    // Remove previous chunks if re-ingesting same doc ID
-    for (let i = this.chunks.length - 1; i >= 0; i--) {
-      if (this.chunks[i].docId === id) {
-        this.chunks.splice(i, 1);
-      }
-    }
-
     const category = input.category?.trim() || 'General Supply Chain';
-    const textChunks = this.chunkParagraphAware(input.content, 650, 100);
+    const title = input.title.trim();
+    const content = input.content.trim();
+    const textChunks = this.chunkParagraphAware(content, 650, 100);
+    const updatedAt = new Date().toISOString();
 
+    const preparedChunks: RagChunk[] = [];
     for (let idx = 0; idx < textChunks.length; idx++) {
       const text = textChunks[idx];
       const tokens = this.tokenize(text);
       const embedding = await this.embedText(text);
-
-      this.chunks.push({
+      preparedChunks.push({
         id: `${id}#chunk-${idx}`,
         docId: id,
-        docTitle: input.title.trim(),
+        docTitle: title,
         category,
         chunkIndex: idx,
         text,
@@ -112,16 +207,63 @@ export class RagService implements OnModuleInit {
       });
     }
 
-    const doc: RagDocument = {
+    if (this.db.isEnabled()) {
+      await this.db.query(
+        `INSERT INTO rag_documents (id, title, category, content, chunk_count, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (id) DO UPDATE SET
+           title = EXCLUDED.title,
+           category = EXCLUDED.category,
+           content = EXCLUDED.content,
+           chunk_count = EXCLUDED.chunk_count,
+           updated_at = EXCLUDED.updated_at`,
+        [id, title, category, content, preparedChunks.length, updatedAt],
+      );
+
+      await this.db.query('DELETE FROM rag_chunks WHERE doc_id = $1', [id]);
+
+      for (const chunk of preparedChunks) {
+        const vectorLiteral = `[${chunk.embedding.join(',')}]`;
+        await this.db.query(
+          `INSERT INTO rag_chunks (id, doc_id, doc_title, category, chunk_index, text, tokens, embedding)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)`,
+          [
+            chunk.id,
+            chunk.docId,
+            chunk.docTitle,
+            chunk.category,
+            chunk.chunkIndex,
+            chunk.text,
+            chunk.tokens,
+            vectorLiteral,
+          ],
+        );
+      }
+    } else {
+      for (let i = this.chunks.length - 1; i >= 0; i--) {
+        if (this.chunks[i].docId === id) {
+          this.chunks.splice(i, 1);
+        }
+      }
+      this.chunks.push(...preparedChunks);
+      this.documents.set(id, {
+        id,
+        title,
+        category,
+        updatedAt,
+        content,
+        chunkCount: preparedChunks.length,
+      });
+    }
+
+    return {
       id,
-      title: input.title.trim(),
+      title,
       category,
-      updatedAt: new Date().toISOString(),
-      content: input.content.trim(),
-      chunkCount: textChunks.length,
+      updatedAt,
+      content,
+      chunkCount: preparedChunks.length,
     };
-    this.documents.set(id, doc);
-    return doc;
   }
 
   async search(options: RagSearchOptions): Promise<RagSearchResponse> {
@@ -131,7 +273,7 @@ export class RagService implements OnModuleInit {
     const alpha = Math.max(0, Math.min(1, options.alpha ?? 0.6));
     const query = (options.query ?? '').trim();
 
-    if (!query || this.chunks.length === 0) {
+    if (!query) {
       return {
         query,
         strategy,
@@ -139,46 +281,19 @@ export class RagService implements OnModuleInit {
         alpha,
         latencyMs: Number((performance.now() - started).toFixed(2)),
         embeddingMode: this.getEmbeddingMode(),
+        storageMode: this.getStorageMode(),
         hits: [],
       };
     }
 
-    const queryTokens = this.tokenize(query);
     const queryEmbedding = await this.embedText(query);
 
-    const rawBm25Scores = this.computeBm25Scores(queryTokens);
-    const maxBm25 = Math.max(...rawBm25Scores, 0);
-
-    const scored: RagHit[] = this.chunks.map((chunk, i) => {
-      const bm25Score = maxBm25 > 0 ? rawBm25Scores[i] / maxBm25 : 0;
-      const vectorScore = Math.max(
-        0,
-        this.cosineSimilarity(queryEmbedding, chunk.embedding),
-      );
-
-      let score = 0;
-      if (strategy === 'bm25') {
-        score = bm25Score;
-      } else if (strategy === 'vector') {
-        score = vectorScore;
-      } else {
-        score = alpha * vectorScore + (1 - alpha) * bm25Score;
-      }
-
-      return {
-        chunkId: chunk.id,
-        docId: chunk.docId,
-        docTitle: chunk.docTitle,
-        category: chunk.category,
-        chunkIndex: chunk.chunkIndex,
-        text: chunk.text,
-        score: Number(score.toFixed(4)),
-        bm25Score: Number(bm25Score.toFixed(4)),
-        vectorScore: Number(vectorScore.toFixed(4)),
-      };
-    });
-
-    scored.sort((a, b) => b.score - a.score);
+    let hits: RagHit[];
+    if (this.db.isEnabled()) {
+      hits = await this.searchPostgres(query, queryEmbedding, strategy, alpha);
+    } else {
+      hits = this.searchInMemory(query, queryEmbedding, strategy, alpha);
+    }
 
     return {
       query,
@@ -187,8 +302,164 @@ export class RagService implements OnModuleInit {
       alpha,
       latencyMs: Number((performance.now() - started).toFixed(2)),
       embeddingMode: this.getEmbeddingMode(),
-      hits: scored.slice(0, topK),
+      storageMode: this.getStorageMode(),
+      hits: hits.slice(0, topK),
     };
+  }
+
+  private async searchPostgres(
+    query: string,
+    queryEmbedding: number[],
+    strategy: RetrievalStrategy,
+    alpha: number,
+  ): Promise<RagHit[]> {
+    const vectorLiteral = `[${queryEmbedding.join(',')}]`;
+    const tsTerms = Array.from(
+      new Set(
+        this.tokenize(query)
+          .map((t) => t.replace(/[^a-z0-9]/g, ''))
+          .filter(Boolean),
+      ),
+    );
+    const tsQueryStr = tsTerms.join(' | ');
+
+    const res = await this.db.query<{
+      id: string;
+      doc_id: string;
+      doc_title: string;
+      category: string;
+      chunk_index: number;
+      text: string;
+      raw_bm25: number;
+      vector_score: number;
+    }>(
+      tsQueryStr
+        ? `SELECT
+             id,
+             doc_id,
+             doc_title,
+             category,
+             chunk_index,
+             text,
+             COALESCE(ts_rank_cd(search_tsv, to_tsquery('english', $1)), 0)::float8 AS raw_bm25,
+             GREATEST(0, 1 - (embedding <=> $2::vector))::float8 AS vector_score
+           FROM rag_chunks`
+        : `SELECT
+             id,
+             doc_id,
+             doc_title,
+             category,
+             chunk_index,
+             text,
+             0::float8 AS raw_bm25,
+             GREATEST(0, 1 - (embedding <=> $1::vector))::float8 AS vector_score
+           FROM rag_chunks`,
+      tsQueryStr ? [tsQueryStr, vectorLiteral] : [vectorLiteral],
+    );
+
+    if (res.rows.length === 0) return [];
+    const maxBm25 = Math.max(...res.rows.map((r) => r.raw_bm25), 0);
+
+    const base = res.rows.map((r) => ({
+      chunkId: r.id,
+      docId: r.doc_id,
+      docTitle: r.doc_title,
+      category: r.category,
+      chunkIndex: r.chunk_index,
+      text: r.text,
+      bm25Score: maxBm25 > 0 ? r.raw_bm25 / maxBm25 : 0,
+      vectorScore: r.vector_score,
+    }));
+
+    return this.scoreAndSortHits(base, strategy, alpha);
+  }
+
+  private searchInMemory(
+    query: string,
+    queryEmbedding: number[],
+    strategy: RetrievalStrategy,
+    alpha: number,
+  ): RagHit[] {
+    if (this.chunks.length === 0) return [];
+    const queryTokens = this.tokenize(query);
+    const rawBm25Scores = this.computeBm25Scores(queryTokens);
+    const maxBm25 = Math.max(...rawBm25Scores, 0);
+
+    const base = this.chunks.map((chunk, i) => ({
+      chunkId: chunk.id,
+      docId: chunk.docId,
+      docTitle: chunk.docTitle,
+      category: chunk.category,
+      chunkIndex: chunk.chunkIndex,
+      text: chunk.text,
+      bm25Score: maxBm25 > 0 ? rawBm25Scores[i] / maxBm25 : 0,
+      vectorScore: Math.max(
+        0,
+        this.cosineSimilarity(queryEmbedding, chunk.embedding),
+      ),
+    }));
+
+    return this.scoreAndSortHits(base, strategy, alpha);
+  }
+
+  private scoreAndSortHits(
+    items: Array<{
+      chunkId: string;
+      docId: string;
+      docTitle: string;
+      category: string;
+      chunkIndex: number;
+      text: string;
+      bm25Score: number;
+      vectorScore: number;
+    }>,
+    strategy: RetrievalStrategy,
+    alpha: number,
+  ): RagHit[] {
+    let rrfMap: Map<string, number> | null = null;
+    if (strategy === 'rrf') {
+      const bm25Ranked = [...items].sort((a, b) => b.bm25Score - a.bm25Score);
+      const vectorRanked = [...items].sort(
+        (a, b) => b.vectorScore - a.vectorScore,
+      );
+      const bm25RankMap = new Map(
+        bm25Ranked.map((item, idx) => [item.chunkId, idx + 1]),
+      );
+      const vectorRankMap = new Map(
+        vectorRanked.map((item, idx) => [item.chunkId, idx + 1]),
+      );
+      rrfMap = new Map();
+      const maxRrf = 2 / (RRF_K + 1);
+      for (const item of items) {
+        const rb = bm25RankMap.get(item.chunkId) ?? items.length;
+        const rv = vectorRankMap.get(item.chunkId) ?? items.length;
+        const rrfRaw = 1 / (RRF_K + rb) + 1 / (RRF_K + rv);
+        rrfMap.set(item.chunkId, rrfRaw / maxRrf);
+      }
+    }
+
+    const scored: RagHit[] = items.map((item) => {
+      let score = 0;
+      if (strategy === 'bm25') {
+        score = item.bm25Score;
+      } else if (strategy === 'vector') {
+        score = item.vectorScore;
+      } else if (strategy === 'rrf') {
+        score = rrfMap?.get(item.chunkId) ?? 0;
+      } else {
+        score = alpha * item.vectorScore + (1 - alpha) * item.bm25Score;
+      }
+
+      return {
+        ...item,
+        score: Number(score.toFixed(4)),
+        bm25Score: Number(item.bm25Score.toFixed(4)),
+        vectorScore: Number(item.vectorScore.toFixed(4)),
+      };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored;
   }
 
   private chunkParagraphAware(

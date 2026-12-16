@@ -14,6 +14,12 @@ export class EvalController {
     };
   }
 
+  @Get('history')
+  async getHistory(): Promise<{ runs: BenchmarkRunResponse[] }> {
+    const runs = await this.evalService.getHistory(10);
+    return { runs };
+  }
+
   @Post('run')
   async runBenchmark(
     @Body() body?: { topK?: number; alpha?: number },

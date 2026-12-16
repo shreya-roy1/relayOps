@@ -4,12 +4,14 @@ import { AgentModule } from './agent/agent.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ChatModule } from './chat/chat.module';
+import { DatabaseModule } from './db/database.module';
 import { EvalModule } from './eval/eval.module';
 import { RagModule } from './rag/rag.module';
 
 @Module({
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
+    DatabaseModule,
     RagModule,
     AgentModule,
     ChatModule,

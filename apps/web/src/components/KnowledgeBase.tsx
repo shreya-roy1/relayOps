@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
+import { apiUrl } from '../utils/api';
 
 interface RagDoc {
   id: string;
@@ -25,12 +26,15 @@ interface SearchHit {
 export function KnowledgeBase() {
   const [docs, setDocs] = useState<RagDoc[]>([]);
   const [embeddingMode, setEmbeddingMode] = useState<string>('');
+  const [storageMode, setStorageMode] = useState<string>('');
   const [loadingDocs, setLoadingDocs] = useState(false);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Procurement / Policy');
   const [content, setContent] = useState('');
   const [ingesting, setIngesting] = useState(false);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const [uploadStatus, setUploadStatus] = useState('');
 
   const [query, setQuery] = useState('SNS-TEMP-400 tariff defect rate landed cost');
   const [strategy, setStrategy] = useState<RetrievalStrategy>('hybrid');
@@ -46,10 +50,11 @@ export function KnowledgeBase() {
   const fetchDocs = async () => {
     setLoadingDocs(true);
     try {
-      const res = await fetch('/rag/documents');
+      const res = await fetch(apiUrl('/rag/documents'));
       const data = await res.json();
       setDocs(data.documents ?? []);
       setEmbeddingMode(data.embeddingMode ?? '');
+      setStorageMode(data.storageMode ?? '');
     } finally {
       setLoadingDocs(false);
     }
@@ -64,7 +69,7 @@ export function KnowledgeBase() {
     if (!title.trim() || !content.trim() || ingesting) return;
     setIngesting(true);
     try {
-      await fetch('/rag/ingest', {
+      await fetch(apiUrl('/rag/ingest'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, category, content }),
@@ -77,12 +82,40 @@ export function KnowledgeBase() {
     }
   };
 
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || uploadingFile) return;
+    setUploadingFile(true);
+    setUploadStatus('');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (category.trim()) formData.append('category', category.trim());
+      const res = await fetch(apiUrl('/rag/upload'), {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Upload failed (${res.status})`);
+      }
+      const created = await res.json();
+      setUploadStatus(`Indexed "${created.title}" (${created.chunkCount} chunks)`);
+      await fetchDocs();
+    } catch (err) {
+      setUploadStatus(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setUploadingFile(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim() || searching) return;
     setSearching(true);
     try {
-      const res = await fetch('/rag/search', {
+      const res = await fetch(apiUrl('/rag/search'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, strategy, topK, alpha }),
@@ -105,7 +138,7 @@ export function KnowledgeBase() {
           <div>
             <h2>Indexed Supply Chain Corpus</h2>
             <p className="muted">
-              {docs.length} documents indexed • Embedding engine:{' '}
+              {docs.length} documents indexed • Storage: <code>{storageMode || '...'}</code> • Embedding:{' '}
               <code>{embeddingMode || 'loading...'}</code>
             </p>
           </div>
@@ -155,6 +188,19 @@ export function KnowledgeBase() {
           <button className="btn-primary" type="submit" disabled={ingesting}>
             {ingesting ? 'Chunking & Indexing...' : 'Ingest into Hybrid Index'}
           </button>
+          <div className="upload-row">
+            <label className="btn-secondary upload-label">
+              {uploadingFile ? 'Parsing & Indexing File...' : 'Upload RFQ / SOP (.pdf, .csv, .txt)'}
+              <input
+                type="file"
+                accept=".pdf,.csv,.txt,.md"
+                onChange={handleFileUpload}
+                disabled={uploadingFile}
+                hidden
+              />
+            </label>
+            {uploadStatus && <span className="muted">{uploadStatus}</span>}
+          </div>
         </form>
       </section>
 
@@ -182,7 +228,8 @@ export function KnowledgeBase() {
                 value={strategy}
                 onChange={(e) => setStrategy(e.target.value as RetrievalStrategy)}
               >
-                <option value="hybrid">Hybrid</option>
+                <option value="hybrid">Hybrid (Weighted)</option>
+                <option value="rrf">RRF (Rank Fusion)</option>
                 <option value="bm25">BM25</option>
                 <option value="vector">Vector</option>
               </select>

@@ -3,6 +3,7 @@ import { EvalLab } from './components/EvalLab';
 import { KnowledgeBase } from './components/KnowledgeBase';
 import { useChat } from './hooks/useChat';
 import type { RetrievalStrategy } from './types/chat.types';
+import { apiUrl } from './utils/api';
 import './App.css';
 
 type Tab = 'chat' | 'kb' | 'eval';
@@ -19,6 +20,7 @@ function App() {
   const [statusInfo, setStatusInfo] = useState<{
     agentMode: string;
     embeddingMode: string;
+    storageMode?: string;
     indexedDocuments: number;
   } | null>(null);
 
@@ -39,7 +41,7 @@ function App() {
   } = useChat();
 
   useEffect(() => {
-    fetch('/chat/status')
+    fetch(apiUrl('/chat/status'))
       .then((r) => r.json())
       .then((d) => setStatusInfo(d))
       .catch(() => {});
@@ -58,6 +60,9 @@ function App() {
           {statusInfo && (
             <>
               <span className="status-pill">Agent: {statusInfo.agentMode}</span>
+              {statusInfo.storageMode && (
+                <span className="status-pill">DB: {statusInfo.storageMode}</span>
+              )}
               <span className="status-pill">Docs: {statusInfo.indexedDocuments}</span>
             </>
           )}
@@ -111,6 +116,7 @@ function App() {
                     disabled={isStreaming}
                   >
                     <option value="hybrid">Hybrid</option>
+                    <option value="rrf">RRF</option>
                     <option value="bm25">BM25</option>
                     <option value="vector">Vector</option>
                   </select>

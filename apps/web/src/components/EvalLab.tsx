@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
+import { apiUrl } from '../utils/api';
 
 interface EvalCase {
   id: string;
@@ -23,6 +24,7 @@ interface BenchmarkResponse {
   alpha: number;
   datasetSize: number;
   embeddingMode: string;
+  storageMode?: string;
   ranAt: string;
   results: StrategyResult[];
 }
@@ -35,7 +37,7 @@ export function EvalLab() {
   const [benchmark, setBenchmark] = useState<BenchmarkResponse | null>(null);
 
   useEffect(() => {
-    fetch('/eval/dataset')
+    fetch(apiUrl('/eval/dataset'))
       .then((r) => r.json())
       .then((data) => setDataset(data.dataset ?? []))
       .catch(() => {});
@@ -44,7 +46,7 @@ export function EvalLab() {
   const runBenchmark = async () => {
     setRunning(true);
     try {
-      const res = await fetch('/eval/run', {
+      const res = await fetch(apiUrl('/eval/run'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topK, alpha }),
@@ -63,7 +65,7 @@ export function EvalLab() {
           <div>
             <h2>Retrieval Strategy &amp; System Tradeoffs Benchmark</h2>
             <p className="muted">
-              Compare <strong>BM25</strong>, <strong>Vector</strong>, and <strong>Hybrid</strong> across 6 golden supply-chain Q&amp;A cases.
+              Compare <strong>BM25</strong>, <strong>Vector</strong>, <strong>Weighted Hybrid</strong>, and <strong>RRF (Reciprocal Rank Fusion)</strong> across 6 golden supply-chain Q&amp;A cases.
             </p>
           </div>
           <button className="btn-primary" onClick={runBenchmark} disabled={running}>
@@ -99,6 +101,7 @@ export function EvalLab() {
           <div className="table-wrap">
             <div className="meta-bar">
               <span>Dataset: {benchmark.datasetSize} cases</span>
+              {benchmark.storageMode && <span>Storage: {benchmark.storageMode}</span>}
               <span>Embedding: {benchmark.embeddingMode}</span>
               <span>Top-K: {benchmark.topK}</span>
               <span>Alpha: {benchmark.alpha}</span>

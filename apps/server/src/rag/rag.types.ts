@@ -1,4 +1,4 @@
-export type RetrievalStrategy = 'hybrid' | 'bm25' | 'vector';
+export type RetrievalStrategy = 'hybrid' | 'bm25' | 'vector' | 'rrf';
 
 export interface RagDocumentInput {
   id?: string;
@@ -53,5 +53,6 @@ export interface RagSearchResponse {
   alpha: number;
   latencyMs: number;
   embeddingMode: 'gemini-text-embedding-004' | 'deterministic-hash-128d';
+  storageMode: 'neon-pgvector' | 'in-memory';
   hits: RagHit[];
 }

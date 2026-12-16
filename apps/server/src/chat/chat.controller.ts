@@ -19,12 +19,14 @@ export class ChatController {
   ) {}
 
   @Get('status')
-  getStatus() {
+  async getStatus() {
+    const docs = await this.ragService.listDocuments();
     return {
       status: 'ok',
       agentMode: this.agentService.getMode(),
       embeddingMode: this.ragService.getEmbeddingMode(),
-      indexedDocuments: this.ragService.listDocuments().length,
+      storageMode: this.ragService.getStorageMode(),
+      indexedDocuments: docs.length,
     };
   }
 

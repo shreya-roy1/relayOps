@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { DatabaseService } from '../db/database.service';
 import { RagService } from '../rag/rag.service';
 import type { RetrievalStrategy } from '../rag/rag.types';
 
@@ -32,6 +33,7 @@ export interface BenchmarkRunResponse {
   alpha: number;
   datasetSize: number;
   embeddingMode: string;
+  storageMode: string;
   ranAt: string;
   results: StrategyBenchmarkResult[];
 }
@@ -89,10 +91,38 @@ const GOLDEN_DATASET: EvalCase[] = [
 
 @Injectable()
 export class EvalService {
-  constructor(private readonly ragService: RagService) {}
+  constructor(
+    private readonly ragService: RagService,
+    private readonly db: DatabaseService,
+  ) {}
 
   getDataset(): EvalCase[] {
     return GOLDEN_DATASET;
+  }
+
+  async getHistory(limit = 10): Promise<BenchmarkRunResponse[]> {
+    if (!this.db.isEnabled()) return [];
+    const res = await this.db.query<{
+      top_k: number;
+      alpha: number;
+      dataset_size: number;
+      embedding_mode: string;
+      storage_mode: string;
+      results: StrategyBenchmarkResult[];
+      ran_at: Date;
+    }>(
+      'SELECT top_k, alpha, dataset_size, embedding_mode, storage_mode, results, ran_at FROM eval_runs ORDER BY ran_at DESC LIMIT $1',
+      [limit],
+    );
+    return res.rows.map((r) => ({
+      topK: r.top_k,
+      alpha: r.alpha,
+      datasetSize: r.dataset_size,
+      embeddingMode: r.embedding_mode,
+      storageMode: r.storage_mode,
+      results: r.results,
+      ranAt: new Date(r.ran_at).toISOString(),
+    }));
   }
 
   async runBenchmark(options?: {
@@ -101,7 +131,7 @@ export class EvalService {
   }): Promise<BenchmarkRunResponse> {
     const topK = Math.max(1, Math.min(10, options?.topK ?? 3));
     const alpha = Math.max(0, Math.min(1, options?.alpha ?? 0.6));
-    const strategies: RetrievalStrategy[] = ['bm25', 'vector', 'hybrid'];
+    const strategies: RetrievalStrategy[] = ['bm25', 'vector', 'hybrid', 'rrf'];
 
     const results: StrategyBenchmarkResult[] = [];
 
@@ -168,13 +198,32 @@ export class EvalService {
       });
     }
 
-    return {
+    const run: BenchmarkRunResponse = {
       topK,
       alpha,
       datasetSize: GOLDEN_DATASET.length,
       embeddingMode: this.ragService.getEmbeddingMode(),
+      storageMode: this.ragService.getStorageMode(),
       ranAt: new Date().toISOString(),
       results,
     };
+
+    if (this.db.isEnabled()) {
+      await this.db.query(
+        `INSERT INTO eval_runs (top_k, alpha, dataset_size, embedding_mode, storage_mode, results, ran_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7)`,
+        [
+          run.topK,
+          run.alpha,
+          run.datasetSize,
+          run.embeddingMode,
+          run.storageMode,
+          JSON.stringify(run.results),
+          run.ranAt,
+        ],
+      );
+    }
+
+    return run;
   }
 }

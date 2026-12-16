@@ -1,4 +1,4 @@
-export type RetrievalStrategy = 'hybrid' | 'bm25' | 'vector';
+export type RetrievalStrategy = 'hybrid' | 'bm25' | 'vector' | 'rrf';
 
 export interface AgentTraceStep {
   id: string;

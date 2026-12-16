@@ -6,6 +6,7 @@ import type {
   Message,
   RetrievalStrategy,
 } from '../types/chat.types';
+import { apiUrl } from '../utils/api';
 import { parseSseLines } from '../utils/sse.utils';
 
 export function useChat() {
@@ -67,7 +68,7 @@ export function useChat() {
     let doneMetadata: DoneMetadata | undefined;
 
     try {
-      const response = await fetch('/chat/stream', {
+      const response = await fetch(apiUrl('/chat/stream'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt, strategy, topK, alpha }),
