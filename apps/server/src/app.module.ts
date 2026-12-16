@@ -10,7 +10,10 @@ import { RagModule } from './rag/rag.module';
 
 @Module({
   imports: [
-    ConfigModule.forRoot({ isGlobal: true }),
+    ConfigModule.forRoot({
+      isGlobal: true,
+      envFilePath: ['.env.local', '.env'],
+    }),
     DatabaseModule,
     RagModule,
     AgentModule,

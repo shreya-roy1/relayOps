@@ -1,0 +1,17 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "corepack enable && corepack pnpm install --frozen-lockfile=false",
+  "buildCommand": "corepack pnpm --filter server build && corepack pnpm --filter web build",
+  "outputDirectory": "apps/web/dist",
+  "functions": {
+    "api/index.ts": {
+      "includeFiles": "apps/server/dist/**",
+      "maxDuration": 60
+    }
+  },
+  "rewrites": [
+    { "source": "/chat/(.*)", "destination": "/api/index" },
+    { "source": "/rag/(.*)", "destination": "/api/index" },
+    { "source": "/eval/(.*)", "destination": "/api/index" }
+  ]
+}
