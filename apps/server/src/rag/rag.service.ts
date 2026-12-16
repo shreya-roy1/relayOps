@@ -2,7 +2,6 @@ import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
 import { parse as parseCsv } from 'csv-parse/sync';
-import { PDFParse } from 'pdf-parse';
 import { DatabaseService } from '../db/database.service';
 import { SEED_SUPPLY_CHAIN_CORPUS } from './seed-corpus';
 import type {
@@ -138,13 +137,13 @@ export class RagService implements OnModuleInit {
     let extractedText = '';
 
     if (ext === 'pdf' || params.mimetype === 'application/pdf') {
-      const parser = new PDFParse({ data: params.buffer });
-      try {
-        const result = await parser.getText();
-        extractedText = result.text?.trim() ?? '';
-      } finally {
-        await parser.destroy().catch(() => {});
-      }
+      // Lazy-load pdf-parse v1 so serverless cold starts avoid unused PDF parser overhead
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const pdfParse = require('pdf-parse') as (
+        buf: Buffer,
+      ) => Promise<{ text?: string }>;
+      const result = await pdfParse(params.buffer);
+      extractedText = result.text?.trim() ?? '';
     } else if (ext === 'csv' || params.mimetype === 'text/csv') {
       const rows = parseCsv(params.buffer.toString('utf-8'), {
         columns: true,
