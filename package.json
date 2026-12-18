@@ -2,6 +2,7 @@
   "name": "supplychain-agentic-rag-studio",
   "version": "1.0.0",
   "private": true,
+  "packageManager": "pnpm@10.6.5",
   "description": "Full-stack Supply Chain & Procurement Agentic RAG Studio with Hybrid/RRF retrieval, ERP tool-calling, SSE streaming, and an Eval Lab (NestJS + React + pgvector).",
   "scripts": {
     "lint": "corepack pnpm --filter web lint && corepack pnpm --filter server lint",

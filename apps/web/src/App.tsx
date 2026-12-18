@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ErpInventory } from './components/ErpInventory';
 import { EvalLab } from './components/EvalLab';
 import { KnowledgeBase } from './components/KnowledgeBase';
 import { MarkdownText } from './components/MarkdownText';
 import { useChat } from './hooks/useChat';
 import type { RetrievalStrategy } from './types/chat.types';
 import { apiUrl } from './utils/api';
+import { exportMarkdownReport } from './utils/export.utils';
 import './App.css';
 
-type Tab = 'chat' | 'kb' | 'eval';
+type Tab = 'chat' | 'erp' | 'kb' | 'eval';
+type Theme = 'dark' | 'light';
 
 const STARTER_PROMPTS = [
   {
@@ -32,10 +35,23 @@ const STARTER_PROMPTS = [
   },
 ];
 
+function getInitialTheme(): Theme {
+  try {
+    const saved = localStorage.getItem('relayops-theme');
+    if (saved === 'light' || saved === 'dark') return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'dark';
+}
+
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>('chat');
+  const [theme, setTheme] = useState<Theme>(getInitialTheme);
   const [focusedDocId, setFocusedDocId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
+  const [linkCopied, setLinkCopied] = useState(false);
   const [statusInfo, setStatusInfo] = useState<{
     agentMode: string;
     embeddingMode: string;
@@ -44,6 +60,7 @@ function App() {
   } | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const chatInputRef = useRef<HTMLInputElement | null>(null);
 
   const {
     input,
@@ -55,6 +72,10 @@ function App() {
     alpha,
     setAlpha,
     messages,
+    threadId,
+    threads,
+    loadThread,
+    deleteThread,
     isStreaming,
     streamingContent,
     liveTrace,
@@ -63,6 +84,15 @@ function App() {
     stop,
     clearMessages,
   } = useChat();
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      localStorage.setItem('relayops-theme', theme);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [theme]);
 
   const refreshStatus = useCallback(() => {
     fetch(apiUrl('/chat/status'))
@@ -81,9 +111,42 @@ function App() {
     }
   }, [activeTab, messages, streamingContent, isStreaming]);
 
+  // Keyboard shortcuts: Cmd/Ctrl+K or '/' focuses chat input, Esc stops streaming
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTab('chat');
+        window.setTimeout(() => chatInputRef.current?.focus(), 0);
+      } else if (e.key === '/' && !isTyping) {
+        e.preventDefault();
+        setActiveTab('chat');
+        window.setTimeout(() => chatInputRef.current?.focus(), 0);
+      } else if (e.key === 'Escape' && isStreaming) {
+        e.preventDefault();
+        stop();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isStreaming, stop]);
+
   const openCitationInKb = (docId: string) => {
     setFocusedDocId(docId);
     setActiveTab('kb');
+  };
+
+  const handleAnalyzeFromErp = (prompt: string) => {
+    setActiveTab('chat');
+    void send(prompt);
   };
 
   const handleCopy = (id: string, text: string) => {
@@ -92,6 +155,16 @@ function App() {
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === id ? null : prev));
       }, 1600);
+    });
+  };
+
+  const handleCopyPermalink = () => {
+    if (!threadId) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set('thread', threadId);
+    void navigator.clipboard?.writeText(url.toString()).then(() => {
+      setLinkCopied(true);
+      window.setTimeout(() => setLinkCopied(false), 1600);
     });
   };
 
@@ -136,6 +209,24 @@ function App() {
               </span>
             </>
           )}
+          <button
+            type="button"
+            className="theme-toggle-btn"
+            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+            title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
+            aria-label="Toggle color theme"
+          >
+            {theme === 'dark' ? (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="5" />
+                <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+              </svg>
+            ) : (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            )}
+          </button>
         </div>
       </header>
 
@@ -150,6 +241,19 @@ function App() {
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
           Agent Chat
+        </button>
+        <button
+          role="tab"
+          aria-selected={activeTab === 'erp'}
+          className={`tab-btn ${activeTab === 'erp' ? 'active' : ''}`}
+          onClick={() => setActiveTab('erp')}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+            <line x1="12" y1="22.08" x2="12" y2="12" />
+          </svg>
+          ERP Inventory
         </button>
         <button
           role="tab"
@@ -184,7 +288,13 @@ function App() {
           <div className="chat-layout">
             <div className="chat-toolbar">
               <div className="toolbar-left">
-                <span className="toolbar-title">Retrieval Controls</span>
+                <button
+                  type="button"
+                  className={`btn-secondary btn-compact ${showHistory ? 'active-toggle' : ''}`}
+                  onClick={() => setShowHistory((v) => !v)}
+                >
+                  History ({threads.length})
+                </button>
                 {messages.length > 1 && (
                   <button
                     type="button"
@@ -193,6 +303,16 @@ function App() {
                     disabled={isStreaming}
                   >
                     New Chat
+                  </button>
+                )}
+                {threadId && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-compact"
+                    onClick={handleCopyPermalink}
+                    title="Copy shareable thread link"
+                  >
+                    {linkCopied ? '✓ Link Copied' : 'Share Link'}
                   </button>
                 )}
               </div>
@@ -242,6 +362,47 @@ function App() {
               </div>
             </div>
 
+            {showHistory && (
+              <div className="history-drawer">
+                {threads.length === 0 ? (
+                  <p className="muted" style={{ margin: 0 }}>
+                    No saved conversations yet. Send a message to auto-save a thread.
+                  </p>
+                ) : (
+                  <div className="history-list">
+                    {threads.map((t) => (
+                      <div
+                        key={t.id}
+                        className={`history-item ${t.id === threadId ? 'active' : ''}`}
+                        onClick={() => {
+                          void loadThread(t.id);
+                          setShowHistory(false);
+                        }}
+                      >
+                        <div className="history-item-main">
+                          <span className="history-title">{t.title}</span>
+                          <span className="muted mono">
+                            {t.messageCount} msgs · {new Date(t.updatedAt).toLocaleDateString()}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-delete-mini"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void deleteThread(t.id);
+                          }}
+                          title="Delete thread"
+                        >
+                          ×
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="messages-area">
               {isEmptyChat ? (
                 <div className="welcome-hero">
@@ -250,8 +411,9 @@ function App() {
                     <h2>What supply-chain question can I solve?</h2>
                     <p>
                       Ask about RFQ landed costs, ERP stockouts, freight SLA escalations,
-                      3-way invoice tolerances, or cold-chain excursions. Every answer is
-                      grounded with live citations and an execution trace.
+                      3-way invoice tolerances, or cold-chain excursions. Press{' '}
+                      <kbd className="kbd">⌘K</kbd> or <kbd className="kbd">/</kbd> to jump
+                      to the prompt bar anytime.
                     </p>
                   </div>
                   <div className="starter-grid">
@@ -271,7 +433,7 @@ function App() {
                 </div>
               ) : (
                 <>
-                  {messages.slice(1).map((msg) => (
+                  {messages.slice(1).map((msg, idx) => (
                     <div key={msg.id} className={`msg-bubble ${msg.role}`}>
                       <div className="msg-role">
                         <span>
@@ -285,14 +447,34 @@ function App() {
                             </span>
                           )}
                           {msg.role === 'assistant' && (
-                            <button
-                              type="button"
-                              className={`icon-btn-subtle ${copiedId === msg.id ? 'copied' : ''}`}
-                              onClick={() => handleCopy(msg.id, msg.content)}
-                              title="Copy response"
-                            >
-                              {copiedId === msg.id ? '✓ Copied' : 'Copy'}
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                className="icon-btn-subtle"
+                                onClick={() =>
+                                  exportMarkdownReport({
+                                    title:
+                                      messages[idx]?.role === 'user'
+                                        ? messages[idx].content.slice(0, 64)
+                                        : 'RelayOps Analysis',
+                                    content: msg.content,
+                                    citations: msg.citations,
+                                    metadata: msg.metadata,
+                                  })
+                                }
+                                title="Export as Markdown report"
+                              >
+                                Export .md
+                              </button>
+                              <button
+                                type="button"
+                                className={`icon-btn-subtle ${copiedId === msg.id ? 'copied' : ''}`}
+                                onClick={() => handleCopy(msg.id, msg.content)}
+                                title="Copy response"
+                              >
+                                {copiedId === msg.id ? '✓ Copied' : 'Copy'}
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -348,7 +530,7 @@ function App() {
                     <div className="msg-bubble assistant streaming">
                       <div className="msg-role">
                         <span>RelayOps Agent</span>
-                        <span className="msg-meta">Streaming response…</span>
+                        <span className="msg-meta">Streaming · Esc to stop</span>
                       </div>
                       {liveTrace.length > 0 && (
                         <details className="trace-box" open>
@@ -410,10 +592,11 @@ function App() {
               }}
             >
               <input
+                ref={chatInputRef}
                 type="text"
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
-                placeholder="Ask about RFQ landed costs, ERP stockouts, freight SLAs, or cold-chain risks…"
+                placeholder="Ask about RFQ landed costs, ERP stockouts, freight SLAs, or cold-chain risks… (⌘K)"
                 disabled={isStreaming}
               />
               {isStreaming ? (
@@ -428,6 +611,8 @@ function App() {
             </form>
           </div>
         )}
+
+        {activeTab === 'erp' && <ErpInventory onAnalyzeSku={handleAnalyzeFromErp} />}
 
         {activeTab === 'kb' && (
           <KnowledgeBase

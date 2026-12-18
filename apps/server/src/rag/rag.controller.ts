@@ -11,6 +11,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { RateLimit } from '../common/rate-limit.guard';
 import { RagService } from './rag.service';
 import type {
   RagDocument,
@@ -51,6 +52,7 @@ export class RagController {
   }
 
   @Post('ingest')
+  @RateLimit(15, 60_000)
   async ingest(@Body() body: RagDocumentInput): Promise<RagDocument> {
     if (!body?.title?.trim() || !body?.content?.trim()) {
       throw new BadRequestException('title and content are required');
@@ -59,6 +61,7 @@ export class RagController {
   }
 
   @Post('upload')
+  @RateLimit(10, 60_000)
   @UseInterceptors(
     FileInterceptor('file', {
       limits: { fileSize: 10 * 1024 * 1024 },

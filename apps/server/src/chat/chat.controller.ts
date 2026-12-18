@@ -1,8 +1,25 @@
-import { Body, Controller, Get, Post, Req, Res } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  NotFoundException,
+  Optional,
+  Param,
+  Post,
+  Req,
+  Res,
+} from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AgentService, type ConversationTurn } from '../agent/agent.service';
+import { checkInventoryAndLeadTimes } from '../agent/agent.tools';
+import { RateLimit } from '../common/rate-limit.guard';
 import { RagService } from '../rag/rag.service';
 import type { RetrievalStrategy } from '../rag/rag.types';
+import {
+  ChatHistoryService,
+  type StoredChatMessage,
+} from './chat-history.service';
 
 type ChatStreamBody = {
   prompt: string;
@@ -17,6 +34,7 @@ export class ChatController {
   constructor(
     private readonly agentService: AgentService,
     private readonly ragService: RagService,
+    @Optional() private readonly historyService?: ChatHistoryService,
   ) {}
 
   @Get('status')
@@ -31,7 +49,57 @@ export class ChatController {
     };
   }
 
+  @Get('inventory')
+  getInventory() {
+    return {
+      items: checkInventoryAndLeadTimes(),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  @Get('threads')
+  async listThreads() {
+    if (!this.historyService) return { threads: [] };
+    const threads = await this.historyService.listThreads(25);
+    return { threads };
+  }
+
+  @Get('threads/:id')
+  async getThread(@Param('id') id: string) {
+    if (!this.historyService) {
+      throw new NotFoundException('Chat history not enabled');
+    }
+    const thread = await this.historyService.getThread(id);
+    if (!thread) {
+      throw new NotFoundException(`Thread "${id}" not found`);
+    }
+    return thread;
+  }
+
+  @Post('threads')
+  async saveThread(
+    @Body() body: { id?: string; title?: string; messages?: StoredChatMessage[] },
+  ) {
+    if (!this.historyService) {
+      throw new NotFoundException('Chat history not enabled');
+    }
+    return this.historyService.saveThread(body);
+  }
+
+  @Delete('threads/:id')
+  async deleteThread(@Param('id') id: string) {
+    if (!this.historyService) {
+      throw new NotFoundException('Chat history not enabled');
+    }
+    const result = await this.historyService.deleteThread(id);
+    if (!result.deleted) {
+      throw new NotFoundException(`Thread "${id}" not found`);
+    }
+    return result;
+  }
+
   @Post('stream')
+  @RateLimit(20, 60_000)
   async stream(
     @Body() body: ChatStreamBody,
     @Req() req: Request,

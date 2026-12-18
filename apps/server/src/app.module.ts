@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
+import { APP_GUARD } from '@nestjs/core';
 import { AgentModule } from './agent/agent.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ChatModule } from './chat/chat.module';
+import { RateLimitGuard } from './common/rate-limit.guard';
 import { DatabaseModule } from './db/database.module';
 import { EvalModule } from './eval/eval.module';
 import { RagModule } from './rag/rag.module';
@@ -21,6 +23,12 @@ import { RagModule } from './rag/rag.module';
     EvalModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [
+    AppService,
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
+  ],
 })
 export class AppModule {}

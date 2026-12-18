@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
 import { apiUrl } from '../utils/api';
+import { exportCsv } from '../utils/export.utils';
 
 interface EvalCase {
   id: string;
@@ -88,6 +89,35 @@ export function EvalLab() {
   const bestMrr = benchmark
     ? Math.max(...benchmark.results.map((r) => r.mrr))
     : -1;
+  const maxLatency = benchmark
+    ? Math.max(...benchmark.results.map((r) => r.avgLatencyMs), 0.01)
+    : 1;
+  const maxTokens = benchmark
+    ? Math.max(...benchmark.results.map((r) => r.estContextTokensPerQuery), 1)
+    : 1;
+
+  const handleExportCsv = () => {
+    if (!benchmark) return;
+    exportCsv(
+      `relayops-eval-k${benchmark.topK}-a${benchmark.alpha}.csv`,
+      [
+        'strategy',
+        `recall_at_${benchmark.topK}`,
+        'mrr',
+        'fact_coverage',
+        'avg_latency_ms',
+        'est_context_tokens',
+      ],
+      benchmark.results.map((r) => [
+        r.strategy,
+        r.recallAtK,
+        r.mrr,
+        r.factCoverage,
+        r.avgLatencyMs,
+        r.estContextTokensPerQuery,
+      ]),
+    );
+  };
 
   return (
     <div className="eval-container">
@@ -101,9 +131,20 @@ export function EvalLab() {
               {dataset.length || 6} golden supply-chain Q&amp;A cases.
             </p>
           </div>
-          <button className="btn-primary" onClick={runBenchmark} disabled={running}>
-            {running ? 'Running Benchmark…' : 'Run Benchmark'}
-          </button>
+          <div className="doc-item-actions">
+            {benchmark && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={handleExportCsv}
+              >
+                Export CSV
+              </button>
+            )}
+            <button className="btn-primary" onClick={runBenchmark} disabled={running}>
+              {running ? 'Running Benchmark…' : 'Run Benchmark'}
+            </button>
+          </div>
         </div>
 
         <div className="controls-inline">
@@ -206,6 +247,52 @@ export function EvalLab() {
                 })}
               </tbody>
             </table>
+
+            <div className="chart-grid">
+              <div className="chart-card">
+                <h4>Avg Latency Tradeoff (ms)</h4>
+                <div className="bar-chart">
+                  {benchmark.results.map((row) => (
+                    <div key={`lat-${row.strategy}`} className="bar-row">
+                      <span className={`strategy-tag ${row.strategy}`}>
+                        {row.strategy.toUpperCase()}
+                      </span>
+                      <div className="score-bar-track bar-track-lg">
+                        <div
+                          className="score-bar-fill recall"
+                          style={{
+                            width: `${Math.max(5, (row.avgLatencyMs / maxLatency) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="bar-value mono">{row.avgLatencyMs.toFixed(2)} ms</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="chart-card">
+                <h4>Est. Context Tokens / Query</h4>
+                <div className="bar-chart">
+                  {benchmark.results.map((row) => (
+                    <div key={`tok-${row.strategy}`} className="bar-row">
+                      <span className={`strategy-tag ${row.strategy}`}>
+                        {row.strategy.toUpperCase()}
+                      </span>
+                      <div className="score-bar-track bar-track-lg">
+                        <div
+                          className="score-bar-fill mrr"
+                          style={{
+                            width: `${Math.max(5, (row.estContextTokensPerQuery / maxTokens) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                      <span className="bar-value mono">{row.estContextTokensPerQuery} tok</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
 
             {benchmark.results.some((r) => r.perCase && r.perCase.length > 0) && (
               <details className="trace-box" style={{ marginTop: '0.9rem' }}>

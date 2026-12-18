@@ -141,6 +141,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         ran_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
     `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS chat_threads (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        messages JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+    // Partial HNSW index for fixed-dimension embeddings when supported by pgvector
+    await pool
+      .query(`
+        CREATE INDEX IF NOT EXISTS idx_rag_chunks_hnsw_hash128
+        ON rag_chunks USING hnsw ((embedding::vector(128)) vector_cosine_ops)
+        WHERE embedding_model = 'deterministic-hash-128d';
+      `)
+      .catch(() => {});
   }
 
   async onModuleDestroy(): Promise<void> {

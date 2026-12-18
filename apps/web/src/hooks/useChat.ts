@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type {
   AgentTraceStep,
   CitationItem,
@@ -9,20 +9,29 @@ import type {
 import { apiUrl } from '../utils/api';
 import { parseSseLines } from '../utils/sse.utils';
 
+export interface ThreadSummary {
+  id: string;
+  title: string;
+  messageCount: number;
+  updatedAt: string;
+}
+
+const WELCOME_MESSAGE: Message = {
+  id: 'welcome',
+  role: 'assistant',
+  content:
+    'Welcome to RelayOps. Ask about RFQ-2026-884 vendor landed costs, ERP stockout risks (SNS-TEMP-400, VALVE-IND-22, PKG-COLD-08), freight authorization rules, 3-way invoice tolerances, or cold-chain excursions.',
+};
+
 export function useChat() {
   const [input, setInput] = useState('');
   const [strategy, setStrategy] = useState<RetrievalStrategy>('hybrid');
   const [topK, setTopK] = useState<number>(4);
   const [alpha, setAlpha] = useState<number>(0.6);
 
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content:
-        'Welcome to SupplyChain Agentic RAG Studio. Ask about RFQ-2026-884 vendor landed costs, ERP stockout risks (SNS-TEMP-400, VALVE-IND-22, PKG-COLD-08), freight authorization rules, 3-way invoice tolerances, or cold-chain excursions.',
-    },
-  ]);
+  const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
 
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingContent, setStreamingContent] = useState('');
@@ -30,6 +39,90 @@ export function useChat() {
   const [liveCitations, setLiveCitations] = useState<CitationItem[]>([]);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+
+  const fetchThreads = useCallback(async () => {
+    try {
+      const res = await fetch(apiUrl('/chat/threads'));
+      if (!res.ok) return;
+      const data = await res.json();
+      setThreads(data.threads ?? []);
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
+  const persistThread = useCallback(
+    async (id: string | null, nextMessages: Message[]) => {
+      const realMessages = nextMessages.filter((m) => m.id !== 'welcome');
+      if (realMessages.length === 0) return;
+
+      try {
+        const res = await fetch(apiUrl('/chat/threads'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: id ?? undefined, messages: realMessages }),
+        });
+        if (!res.ok) return;
+        const saved = await res.json();
+        if (saved?.id) {
+          setThreadId(saved.id);
+          const url = new URL(window.location.href);
+          url.searchParams.set('thread', saved.id);
+          window.history.replaceState({}, '', url.toString());
+        }
+        await fetchThreads();
+      } catch {
+        // Non-blocking
+      }
+    },
+    [fetchThreads],
+  );
+
+  const loadThread = useCallback(async (id: string) => {
+    abortControllerRef.current?.abort();
+    try {
+      const res = await fetch(apiUrl(`/chat/threads/${encodeURIComponent(id)}`));
+      if (!res.ok) return false;
+      const data = await res.json();
+      setThreadId(data.id);
+      setMessages([WELCOME_MESSAGE, ...(data.messages ?? [])]);
+      const url = new URL(window.location.href);
+      url.searchParams.set('thread', data.id);
+      window.history.replaceState({}, '', url.toString());
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const deleteThread = useCallback(
+    async (id: string) => {
+      try {
+        await fetch(apiUrl(`/chat/threads/${encodeURIComponent(id)}`), {
+          method: 'DELETE',
+        });
+        if (threadId === id) {
+          setThreadId(null);
+          setMessages([WELCOME_MESSAGE]);
+          const url = new URL(window.location.href);
+          url.searchParams.delete('thread');
+          window.history.replaceState({}, '', url.toString());
+        }
+        await fetchThreads();
+      } catch {
+        // Non-blocking
+      }
+    },
+    [threadId, fetchThreads],
+  );
+
+  useEffect(() => {
+    void fetchThreads();
+    const initialThread = new URLSearchParams(window.location.search).get('thread');
+    if (initialThread) {
+      void loadThread(initialThread);
+    }
+  }, [fetchThreads, loadThread]);
 
   const upsertTrace = (
     list: AgentTraceStep[],
@@ -57,7 +150,8 @@ export function useChat() {
       .slice(-10)
       .map((m) => ({ role: m.role, content: m.content }));
 
-    setMessages((prev) => [...prev, userMessage]);
+    const nextWithUser = [...messages, userMessage];
+    setMessages(nextWithUser);
     if (!overridePrompt) setInput('');
     setStreamingContent('');
     setLiveTrace([]);
@@ -124,7 +218,9 @@ export function useChat() {
           citations: collectedCitations,
           metadata: doneMetadata,
         };
-        setMessages((prev) => [...prev, assistantMessage]);
+        const finalMessages = [...nextWithUser, assistantMessage];
+        setMessages(finalMessages);
+        void persistThread(threadId, finalMessages);
       }
     } catch (error: unknown) {
       if (error instanceof Error && error.name !== 'AbortError') {
@@ -152,10 +248,14 @@ export function useChat() {
 
   const clearMessages = () => {
     abortControllerRef.current?.abort();
-    setMessages((prev) => prev.slice(0, 1));
+    setThreadId(null);
+    setMessages([WELCOME_MESSAGE]);
     setStreamingContent('');
     setLiveTrace([]);
     setLiveCitations([]);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('thread');
+    window.history.replaceState({}, '', url.toString());
   };
 
   return {
@@ -168,6 +268,10 @@ export function useChat() {
     alpha,
     setAlpha,
     messages,
+    threadId,
+    threads,
+    loadThread,
+    deleteThread,
     isStreaming,
     streamingContent,
     liveTrace,

@@ -15,7 +15,7 @@ jobs:
         with:
           node-version: 22
       - run: corepack enable
-      - run: corepack pnpm install --frozen-lockfile=false
+      - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm --filter server test
       - run: corepack pnpm --filter server build
       - run: corepack pnpm --filter web lint

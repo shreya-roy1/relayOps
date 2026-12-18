@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
+import { RateLimit } from '../common/rate-limit.guard';
 import { EvalService, type BenchmarkRunResponse, type EvalCase } from './eval.service';
 
 @Controller('eval')
@@ -21,6 +22,7 @@ export class EvalController {
   }
 
   @Post('run')
+  @RateLimit(10, 60_000)
   async runBenchmark(
     @Body() body?: { topK?: number; alpha?: number },
   ): Promise<BenchmarkRunResponse> {
