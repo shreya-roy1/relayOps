@@ -105,4 +105,28 @@ describe('RagService (in-memory mode)', () => {
       }),
     ).rejects.toThrow(/No readable text/i);
   });
+
+  it('caches repeated normalized query embeddings in memory', async () => {
+    expect(service.getEmbeddingCacheSize()).toBe(0);
+    await service.search({
+      query: 'SNS-TEMP-400 tariff defect rate',
+      strategy: 'vector',
+      topK: 2,
+    });
+    expect(service.getEmbeddingCacheSize()).toBe(1);
+
+    await service.search({
+      query: '  sns-temp-400 tariff defect rate  ',
+      strategy: 'hybrid',
+      topK: 2,
+    });
+    expect(service.getEmbeddingCacheSize()).toBe(1);
+
+    await service.search({
+      query: 'cold chain temperature excursion',
+      strategy: 'hybrid',
+      topK: 2,
+    });
+    expect(service.getEmbeddingCacheSize()).toBe(2);
+  });
 });

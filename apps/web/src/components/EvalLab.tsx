@@ -85,24 +85,30 @@ export function EvalLab() {
     }
   };
 
+  const bestMrr = benchmark
+    ? Math.max(...benchmark.results.map((r) => r.mrr))
+    : -1;
+
   return (
     <div className="eval-container">
       <section className="card">
         <div className="card-header">
           <div>
-            <h2>Retrieval Strategy &amp; System Tradeoffs Benchmark</h2>
+            <h2>Retrieval Strategy Benchmark</h2>
             <p className="muted">
-              Compare <strong>BM25</strong>, <strong>Vector</strong>, <strong>Weighted Hybrid</strong>, and <strong>RRF (Reciprocal Rank Fusion)</strong> across 6 golden supply-chain Q&amp;A cases.
+              Evaluate <strong>BM25</strong>, <strong>Vector</strong>,{' '}
+              <strong>Weighted Hybrid</strong>, and <strong>RRF</strong> across{' '}
+              {dataset.length || 6} golden supply-chain Q&amp;A cases.
             </p>
           </div>
           <button className="btn-primary" onClick={runBenchmark} disabled={running}>
-            {running ? 'Running Benchmark...' : 'Run Benchmark'}
+            {running ? 'Running Benchmark…' : 'Run Benchmark'}
           </button>
         </div>
 
         <div className="controls-inline">
           <label>
-            Top-K: <strong>{topK}</strong>
+            Top-K <strong className="mono">{topK}</strong>
             <input
               type="range"
               min={1}
@@ -112,7 +118,7 @@ export function EvalLab() {
             />
           </label>
           <label>
-            Hybrid Alpha (Vector weight): <strong>{alpha.toFixed(2)}</strong>
+            Hybrid Alpha <strong className="mono">{alpha.toFixed(2)}</strong>
             <input
               type="range"
               min={0}
@@ -129,12 +135,15 @@ export function EvalLab() {
         {benchmark && (
           <div className="table-wrap">
             <div className="meta-bar">
-              <span>Dataset: {benchmark.datasetSize} cases</span>
-              {benchmark.storageMode && <span>Storage: {benchmark.storageMode}</span>}
-              <span>Embedding: {benchmark.embeddingMode}</span>
-              <span>Top-K: {benchmark.topK}</span>
-              <span>Alpha: {benchmark.alpha}</span>
+              <span className="meta-chip">{benchmark.datasetSize} cases</span>
+              {benchmark.storageMode && (
+                <span className="meta-chip">{benchmark.storageMode}</span>
+              )}
+              <span className="meta-chip">{benchmark.embeddingMode}</span>
+              <span className="meta-chip">Top-K {benchmark.topK}</span>
+              <span className="meta-chip">Alpha {benchmark.alpha}</span>
             </div>
+
             <table className="eval-table">
               <thead>
                 <tr>
@@ -142,31 +151,67 @@ export function EvalLab() {
                   <th>Recall@{benchmark.topK}</th>
                   <th>MRR</th>
                   <th>Fact Coverage</th>
-                  <th>Avg Latency (ms)</th>
-                  <th>Est. Context Tokens/Query</th>
+                  <th>Avg Latency</th>
+                  <th>Context Tokens</th>
                 </tr>
               </thead>
               <tbody>
-                {benchmark.results.map((row) => (
-                  <tr key={row.strategy}>
-                    <td>
-                      <span className={`strategy-tag ${row.strategy}`}>
-                        {row.strategy.toUpperCase()}
-                      </span>
-                    </td>
-                    <td>{(row.recallAtK * 100).toFixed(1)}%</td>
-                    <td>{row.mrr.toFixed(3)}</td>
-                    <td>{(row.factCoverage * 100).toFixed(1)}%</td>
-                    <td>{row.avgLatencyMs.toFixed(2)} ms</td>
-                    <td>{row.estContextTokensPerQuery}</td>
-                  </tr>
-                ))}
+                {benchmark.results.map((row) => {
+                  const isWinner = row.mrr === bestMrr && bestMrr > 0;
+                  return (
+                    <tr key={row.strategy} className={isWinner ? 'winner-row' : undefined}>
+                      <td>
+                        <span className={`strategy-tag ${row.strategy}`}>
+                          {row.strategy.toUpperCase()}
+                        </span>
+                        {isWinner && <span className="best-pill">Best</span>}
+                      </td>
+                      <td>
+                        <div className="metric-cell">
+                          <span>{(row.recallAtK * 100).toFixed(1)}%</span>
+                          <div className="score-bar-track" style={{ margin: 0 }}>
+                            <div
+                              className="score-bar-fill recall"
+                              style={{ width: `${row.recallAtK * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="metric-cell">
+                          <span>{row.mrr.toFixed(3)}</span>
+                          <div className="score-bar-track" style={{ margin: 0 }}>
+                            <div
+                              className="score-bar-fill mrr"
+                              style={{ width: `${row.mrr * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="metric-cell">
+                          <span>{(row.factCoverage * 100).toFixed(1)}%</span>
+                          <div className="score-bar-track" style={{ margin: 0 }}>
+                            <div
+                              className="score-bar-fill fact"
+                              style={{ width: `${row.factCoverage * 100}%` }}
+                            />
+                          </div>
+                        </div>
+                      </td>
+                      <td>{row.avgLatencyMs.toFixed(2)} ms</td>
+                      <td>{row.estContextTokensPerQuery}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
 
             {benchmark.results.some((r) => r.perCase && r.perCase.length > 0) && (
-              <details className="trace-box" style={{ marginTop: '0.85rem' }}>
-                <summary>Per-Case Breakdown ({benchmark.results[0]?.perCase?.length ?? 0} cases)</summary>
+              <details className="trace-box" style={{ marginTop: '0.9rem' }}>
+                <summary>
+                  Per-Case Breakdown ({benchmark.results[0]?.perCase?.length ?? 0} cases)
+                </summary>
                 <div className="table-wrap">
                   <table className="eval-table">
                     <thead>
@@ -253,15 +298,15 @@ export function EvalLab() {
             <div key={item.id} className="dataset-card">
               <div className="doc-item-top">
                 <span className="badge">{item.category}</span>
-                <code>{item.id}</code>
+                <code className="doc-id">{item.id}</code>
               </div>
               <p className="dataset-q">{item.question}</p>
               <div className="dataset-meta">
                 <span>
-                  Expected Docs: <code>{item.expectedDocIds.join(', ')}</code>
+                  Docs: <code>{item.expectedDocIds.join(', ')}</code>
                 </span>
                 <span>
-                  Expected Facts: <code>{item.expectedFacts.join(' | ')}</code>
+                  Facts: <code>{item.expectedFacts.join(' | ')}</code>
                 </span>
               </div>
             </div>

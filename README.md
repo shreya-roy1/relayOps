@@ -1,4 +1,4 @@
-# SupplyChain Agentic RAG Studio
+# RelayOps — Supply Chain Agentic RAG Studio
 
 Full-stack **Agentic RAG & Tool-Calling Copilot** for supply chain, procurement, cold-chain quality, and ERP operations — built with **NestJS**, **React 19**, **TypeScript**, **PostgreSQL (`pgvector` + `tsvector`)**, and **Google Gemini**.
 

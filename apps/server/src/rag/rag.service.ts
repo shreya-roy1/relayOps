@@ -50,14 +50,26 @@ const STOPWORDS = new Set([
 
 const HASH_DIM = 128;
 const RRF_K = 60;
+const QUERY_EMBED_CACHE_MAX = 200;
+const EMBED_BATCH_SIZE = 8;
+
+type EmbeddingResult = {
+  vector: number[];
+  model: 'gemini-text-embedding-004' | 'deterministic-hash-128d';
+};
 
 @Injectable()
 export class RagService implements OnModuleInit {
   private readonly logger = new Logger(RagService.name);
   private readonly documents = new Map<string, RagDocument>();
   private readonly chunks: RagChunk[] = [];
+  private readonly queryEmbedCache = new Map<string, EmbeddingResult>();
   private readonly genAI: GoogleGenAI | null;
   private readonly useGeminiEmbeddings: boolean;
+
+  getEmbeddingCacheSize(): number {
+    return this.queryEmbedCache.size;
+  }
 
   constructor(
     private readonly configService: ConfigService,
@@ -238,22 +250,19 @@ export class RagService implements OnModuleInit {
     const textChunks = this.chunkParagraphAware(content, 650, 100);
     const updatedAt = new Date().toISOString();
 
-    const preparedChunks: RagChunk[] = [];
-    for (let idx = 0; idx < textChunks.length; idx++) {
-      const text = textChunks[idx];
-      const tokens = this.tokenize(text);
-      const embedding = await this.embedText(text);
-      preparedChunks.push({
+    const embeddings = await this.embedTexts(textChunks);
+    const preparedChunks: Array<RagChunk & { embeddingModel: string }> =
+      textChunks.map((text, idx) => ({
         id: `${id}#chunk-${idx}`,
         docId: id,
         docTitle: title,
         category,
         chunkIndex: idx,
         text,
-        tokens,
-        embedding,
-      });
-    }
+        tokens: this.tokenize(text),
+        embedding: embeddings[idx].vector,
+        embeddingModel: embeddings[idx].model,
+      }));
 
     if (this.db.isEnabled()) {
       await this.db.withTransaction(async (client) => {
@@ -271,12 +280,11 @@ export class RagService implements OnModuleInit {
 
         await client.query('DELETE FROM rag_chunks WHERE doc_id = $1', [id]);
 
-        for (const chunk of preparedChunks) {
-          const vectorLiteral = `[${chunk.embedding.join(',')}]`;
-          await client.query(
-            `INSERT INTO rag_chunks (id, doc_id, doc_title, category, chunk_index, text, tokens, embedding)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)`,
-            [
+        if (preparedChunks.length > 0) {
+          const values: unknown[] = [];
+          const placeholders = preparedChunks.map((chunk, i) => {
+            const base = i * 9;
+            values.push(
               chunk.id,
               chunk.docId,
               chunk.docTitle,
@@ -284,8 +292,16 @@ export class RagService implements OnModuleInit {
               chunk.chunkIndex,
               chunk.text,
               chunk.tokens,
-              vectorLiteral,
-            ],
+              chunk.embeddingModel,
+              `[${chunk.embedding.join(',')}]`,
+            );
+            return `($${base + 1}, $${base + 2}, $${base + 3}, $${base + 4}, $${base + 5}, $${base + 6}, $${base + 7}, $${base + 8}, $${base + 9}::vector)`;
+          });
+
+          await client.query(
+            `INSERT INTO rag_chunks (id, doc_id, doc_title, category, chunk_index, text, tokens, embedding_model, embedding)
+             VALUES ${placeholders.join(', ')}`,
+            values,
           );
         }
       });
@@ -336,13 +352,19 @@ export class RagService implements OnModuleInit {
       };
     }
 
-    const queryEmbedding = await this.embedText(query);
+    const queryEmbed = await this.embedQueryCached(query);
 
     let hits: RagHit[];
     if (this.db.isEnabled()) {
-      hits = await this.searchPostgres(query, queryEmbedding, strategy, alpha);
+      hits = await this.searchPostgres(
+        query,
+        queryEmbed,
+        strategy,
+        alpha,
+        topK,
+      );
     } else {
-      hits = this.searchInMemory(query, queryEmbedding, strategy, alpha);
+      hits = this.searchInMemory(query, queryEmbed.vector, strategy, alpha);
     }
 
     return {
@@ -359,11 +381,12 @@ export class RagService implements OnModuleInit {
 
   private async searchPostgres(
     query: string,
-    queryEmbedding: number[],
+    queryEmbed: EmbeddingResult,
     strategy: RetrievalStrategy,
     alpha: number,
+    topK: number,
   ): Promise<RagHit[]> {
-    const vectorLiteral = `[${queryEmbedding.join(',')}]`;
+    const vectorLiteral = `[${queryEmbed.vector.join(',')}]`;
     const tsTerms = Array.from(
       new Set(
         this.tokenize(query)
@@ -372,6 +395,15 @@ export class RagService implements OnModuleInit {
       ),
     );
     const tsQueryStr = tsTerms.join(' | ');
+    const sqlLimit =
+      strategy === 'bm25' || strategy === 'vector'
+        ? topK
+        : Math.max(topK * 4, 24);
+
+    const orderClause =
+      strategy === 'bm25'
+        ? 'ORDER BY raw_bm25 DESC'
+        : 'ORDER BY vector_score DESC';
 
     const res = await this.db.query<{
       id: string;
@@ -393,7 +425,10 @@ export class RagService implements OnModuleInit {
              text,
              COALESCE(ts_rank_cd(search_tsv, to_tsquery('english', $1)), 0)::float8 AS raw_bm25,
              GREATEST(0, 1 - (embedding <=> $2::vector))::float8 AS vector_score
-           FROM rag_chunks`
+           FROM rag_chunks
+           WHERE embedding_model = $3 OR embedding_model = 'unknown'
+           ${orderClause}
+           LIMIT $4`
         : `SELECT
              id,
              doc_id,
@@ -403,8 +438,13 @@ export class RagService implements OnModuleInit {
              text,
              0::float8 AS raw_bm25,
              GREATEST(0, 1 - (embedding <=> $1::vector))::float8 AS vector_score
-           FROM rag_chunks`,
-      tsQueryStr ? [tsQueryStr, vectorLiteral] : [vectorLiteral],
+           FROM rag_chunks
+           WHERE embedding_model = $2 OR embedding_model = 'unknown'
+           ORDER BY vector_score DESC
+           LIMIT $3`,
+      tsQueryStr
+        ? [tsQueryStr, vectorLiteral, queryEmbed.model, sqlLimit]
+        : [vectorLiteral, queryEmbed.model, sqlLimit],
     );
 
     if (res.rows.length === 0) return [];
@@ -619,7 +659,40 @@ export class RagService implements OnModuleInit {
     });
   }
 
-  private async embedText(text: string): Promise<number[]> {
+  private async embedQueryCached(query: string): Promise<EmbeddingResult> {
+    const key = query.trim().toLowerCase();
+    const cached = this.queryEmbedCache.get(key);
+    if (cached) {
+      // Refresh LRU order
+      this.queryEmbedCache.delete(key);
+      this.queryEmbedCache.set(key, cached);
+      return cached;
+    }
+
+    const result = await this.embedText(query);
+    if (this.queryEmbedCache.size >= QUERY_EMBED_CACHE_MAX) {
+      const oldestKey = this.queryEmbedCache.keys().next().value;
+      if (oldestKey !== undefined) {
+        this.queryEmbedCache.delete(oldestKey);
+      }
+    }
+    this.queryEmbedCache.set(key, result);
+    return result;
+  }
+
+  private async embedTexts(texts: string[]): Promise<EmbeddingResult[]> {
+    const results: EmbeddingResult[] = [];
+    for (let i = 0; i < texts.length; i += EMBED_BATCH_SIZE) {
+      const batch = texts.slice(i, i + EMBED_BATCH_SIZE);
+      const batchResults = await Promise.all(
+        batch.map((text) => this.embedText(text)),
+      );
+      results.push(...batchResults);
+    }
+    return results;
+  }
+
+  private async embedText(text: string): Promise<EmbeddingResult> {
     if (this.genAI) {
       try {
         const response = await this.genAI.models.embedContent({
@@ -628,7 +701,10 @@ export class RagService implements OnModuleInit {
         });
         const values = response.embeddings?.[0]?.values;
         if (values && values.length > 0) {
-          return this.l2Normalize(values);
+          return {
+            vector: this.l2Normalize(values),
+            model: 'gemini-text-embedding-004',
+          };
         }
       } catch (err) {
         this.logger.warn(
@@ -636,7 +712,10 @@ export class RagService implements OnModuleInit {
         );
       }
     }
-    return this.deterministicHashEmbed(text);
+    return {
+      vector: this.deterministicHashEmbed(text),
+      model: 'deterministic-hash-128d',
+    };
   }
 
   private deterministicHashEmbed(text: string): number[] {

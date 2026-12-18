@@ -40,6 +40,8 @@ export function KnowledgeBase({
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Procurement / Policy');
@@ -100,6 +102,36 @@ export function KnowledgeBase({
     };
   }, []);
 
+  const uploadSingleFile = async (file: File) => {
+    if (uploadingFile) return;
+    setUploadingFile(true);
+    setUploadStatus('');
+    setErrorMsg('');
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      if (category.trim()) formData.append('category', category.trim());
+      const res = await fetch(apiUrl('/rag/upload'), {
+        method: 'POST',
+        body: formData,
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Upload failed (${res.status})`);
+      }
+      const created = await res.json();
+      setUploadStatus(`Indexed "${created.title}" (${created.chunkCount} chunks)`);
+      await fetchDocs();
+      onCorpusChange?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setUploadStatus(msg);
+      setErrorMsg(msg);
+    } finally {
+      setUploadingFile(false);
+    }
+  };
+
   const handleDelete = async (id: string) => {
     if (deletingId) return;
     setDeletingId(id);
@@ -113,6 +145,7 @@ export function KnowledgeBase({
         throw new Error(err.message ?? `Delete failed (${res.status})`);
       }
       if (focusedDocId === id) onClearFocus?.();
+      if (expandedDocId === id) setExpandedDocId(null);
       await fetchDocs();
       onCorpusChange?.();
     } catch (err) {
@@ -150,33 +183,17 @@ export function KnowledgeBase({
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file || uploadingFile) return;
-    setUploadingFile(true);
-    setUploadStatus('');
-    setErrorMsg('');
-    try {
-      const formData = new FormData();
-      formData.append('file', file);
-      if (category.trim()) formData.append('category', category.trim());
-      const res = await fetch(apiUrl('/rag/upload'), {
-        method: 'POST',
-        body: formData,
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message ?? `Upload failed (${res.status})`);
-      }
-      const created = await res.json();
-      setUploadStatus(`Indexed "${created.title}" (${created.chunkCount} chunks)`);
-      await fetchDocs();
-      onCorpusChange?.();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Upload failed';
-      setUploadStatus(msg);
-      setErrorMsg(msg);
-    } finally {
-      setUploadingFile(false);
-      e.target.value = '';
+    if (!file) return;
+    await uploadSingleFile(file);
+    e.target.value = '';
+  };
+
+  const handleDrop = async (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      await uploadSingleFile(file);
     }
   };
 
@@ -215,51 +232,71 @@ export function KnowledgeBase({
           <div>
             <h2>Indexed Supply Chain Corpus</h2>
             <p className="muted">
-              {docs.length} documents indexed • Storage: <code>{storageMode || '...'}</code> • Embedding:{' '}
+              {docs.length} documents · Store: <code>{storageMode || '...'}</code> · Embed:{' '}
               <code>{embeddingMode || 'loading...'}</code>
             </p>
           </div>
-          <button className="btn-secondary" onClick={fetchDocs} disabled={loadingDocs}>
-            {loadingDocs ? 'Refreshing...' : 'Refresh'}
+          <button
+            className="btn-secondary btn-compact"
+            onClick={fetchDocs}
+            disabled={loadingDocs}
+          >
+            {loadingDocs ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
 
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
 
         <div className="doc-list">
-          {docs.map((doc) => (
-            <div
-              key={doc.id}
-              className={`doc-item ${focusedDocId === doc.id ? 'focused' : ''}`}
-            >
-              <div className="doc-item-top">
-                <span className="badge">{doc.category}</span>
-                <div className="doc-item-actions">
-                  <span className="muted">{doc.chunkCount} chunks</span>
-                  <button
-                    type="button"
-                    className="btn-delete-mini"
-                    onClick={() => void handleDelete(doc.id)}
-                    disabled={deletingId === doc.id}
-                    title="Delete document"
-                  >
-                    {deletingId === doc.id ? '...' : '×'}
-                  </button>
+          {docs.map((doc) => {
+            const isExpanded = expandedDocId === doc.id || focusedDocId === doc.id;
+            return (
+              <div
+                key={doc.id}
+                className={`doc-item clickable ${focusedDocId === doc.id ? 'focused' : ''}`}
+                onClick={() => {
+                  if (focusedDocId === doc.id) {
+                    onClearFocus?.();
+                    setExpandedDocId(null);
+                  } else {
+                    setExpandedDocId(expandedDocId === doc.id ? null : doc.id);
+                  }
+                }}
+              >
+                <div className="doc-item-top">
+                  <span className="badge">{doc.category}</span>
+                  <div className="doc-item-actions">
+                    <span className="muted mono">{doc.chunkCount}c</span>
+                    <button
+                      type="button"
+                      className="btn-delete-mini"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDelete(doc.id);
+                      }}
+                      disabled={deletingId === doc.id}
+                      title="Delete document"
+                    >
+                      {deletingId === doc.id ? '…' : '×'}
+                    </button>
+                  </div>
                 </div>
+                <h3>{doc.title}</h3>
+                <code className="doc-id">{doc.id}</code>
+                <p className={`doc-preview ${isExpanded ? 'expanded' : ''}`}>
+                  {isExpanded ? doc.content : `${doc.content.slice(0, 150)}…`}
+                </p>
               </div>
-              <h3>{doc.title}</h3>
-              <code className="doc-id">{doc.id}</code>
-              <p className="doc-preview">{doc.content.slice(0, 180)}...</p>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         <form className="ingest-form" onSubmit={handleIngest}>
-          <h3>Ingest Custom SOP / Vendor Spec</h3>
+          <h3>Ingest SOP or Vendor Spec</h3>
           <div className="form-row">
             <input
               type="text"
-              placeholder="Document Title (e.g., Q1 Customs Brokerage SOP)"
+              placeholder="Document title (e.g., Q1 Customs Brokerage SOP)"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
@@ -273,17 +310,29 @@ export function KnowledgeBase({
           </div>
           <textarea
             rows={4}
-            placeholder="Paste policy paragraphs, RFQ pricing tables, or SOP rules..."
+            placeholder="Paste policy paragraphs, RFQ pricing tables, or SOP rules…"
             value={content}
             onChange={(e) => setContent(e.target.value)}
             required
           />
           <button className="btn-primary" type="submit" disabled={ingesting}>
-            {ingesting ? 'Chunking & Indexing...' : 'Ingest into Hybrid Index'}
+            {ingesting ? 'Chunking & Indexing…' : 'Ingest into Hybrid Index'}
           </button>
-          <div className="upload-row">
-            <label className="btn-secondary upload-label">
-              {uploadingFile ? 'Parsing & Indexing File...' : 'Upload RFQ / SOP (.pdf, .csv, .txt)'}
+
+          <div
+            className={`dropzone ${isDragging ? 'dragging' : ''}`}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragging(true);
+            }}
+            onDragLeave={() => setIsDragging(false)}
+            onDrop={(e) => void handleDrop(e)}
+          >
+            <span className="dropzone-hint">
+              {uploadStatus || 'Drag & drop .pdf, .csv, .txt, or .md here'}
+            </span>
+            <label className="btn-secondary btn-compact" style={{ cursor: 'pointer' }}>
+              {uploadingFile ? 'Indexing…' : 'Browse File'}
               <input
                 type="file"
                 accept=".pdf,.csv,.txt,.md"
@@ -292,7 +341,6 @@ export function KnowledgeBase({
                 hidden
               />
             </label>
-            {uploadStatus && <span className="muted">{uploadStatus}</span>}
           </div>
         </form>
       </section>
@@ -302,7 +350,7 @@ export function KnowledgeBase({
           <div>
             <h2>Retrieval Score Inspector</h2>
             <p className="muted">
-              Inspect Hybrid (`alpha * vector + (1 - alpha) * bm25`), BM25, and Vector scores per chunk.
+              Compare chunk-level Hybrid, RRF, BM25, and Vector similarity scores.
             </p>
           </div>
         </div>
@@ -312,7 +360,7 @@ export function KnowledgeBase({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Enter retrieval test query..."
+            placeholder="Enter retrieval test query…"
           />
           <div className="controls-inline">
             <label>
@@ -328,7 +376,7 @@ export function KnowledgeBase({
               </select>
             </label>
             <label>
-              Top-K: {topK}
+              Top-K <strong className="mono">{topK}</strong>
               <input
                 type="range"
                 min={1}
@@ -338,7 +386,7 @@ export function KnowledgeBase({
               />
             </label>
             <label>
-              Alpha: {alpha.toFixed(2)}
+              Alpha <strong className="mono">{alpha.toFixed(2)}</strong>
               <input
                 type="range"
                 min={0}
@@ -349,16 +397,16 @@ export function KnowledgeBase({
               />
             </label>
             <button className="btn-primary" type="submit" disabled={searching}>
-              {searching ? 'Searching...' : 'Inspect Scores'}
+              {searching ? 'Searching…' : 'Inspect Scores'}
             </button>
           </div>
         </form>
 
         {searchMeta && (
           <div className="meta-bar">
-            <span>Latency: {searchMeta.latencyMs} ms</span>
-            <span>Mode: {searchMeta.embeddingMode}</span>
-            <span>Hits: {hits.length}</span>
+            <span className="meta-chip">{searchMeta.latencyMs} ms</span>
+            <span className="meta-chip">{searchMeta.embeddingMode}</span>
+            <span className="meta-chip">{hits.length} hits</span>
           </div>
         )}
 
@@ -367,19 +415,29 @@ export function KnowledgeBase({
             <div key={hit.chunkId} className="hit-card">
               <div className="hit-header">
                 <strong>
-                  #{idx + 1} [{hit.docId}] (chunk {hit.chunkIndex})
+                  #{idx + 1}{' '}
+                  <code className="inline-code">{hit.docId}</code>{' '}
+                  <span className="muted">chunk {hit.chunkIndex}</span>
                 </strong>
                 <div className="score-pills">
-                  <span className="score-pill hybrid">Final: {hit.score.toFixed(3)}</span>
-                  <span className="score-pill bm25">BM25: {hit.bm25Score.toFixed(3)}</span>
-                  <span className="score-pill vector">Vec: {hit.vectorScore.toFixed(3)}</span>
+                  <span className="score-pill hybrid">Final {hit.score.toFixed(3)}</span>
+                  <span className="score-pill bm25">BM25 {hit.bm25Score.toFixed(3)}</span>
+                  <span className="score-pill vector">Vec {hit.vectorScore.toFixed(3)}</span>
                 </div>
+              </div>
+              <div className="score-bar-track" aria-hidden="true">
+                <div
+                  className="score-bar-fill final"
+                  style={{ width: `${Math.max(4, Math.min(100, hit.score * 100))}%` }}
+                />
               </div>
               <p className="hit-text">{hit.text}</p>
             </div>
           ))}
           {hits.length === 0 && (
-            <p className="muted">Run a query above to inspect chunk-level retrieval scores.</p>
+            <p className="muted">
+              Run a query above to inspect chunk-level retrieval scores.
+            </p>
           )}
         </div>
       </section>

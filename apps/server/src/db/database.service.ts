@@ -112,13 +112,22 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         chunk_index INT NOT NULL,
         text TEXT NOT NULL,
         tokens TEXT[] NOT NULL,
+        embedding_model TEXT NOT NULL DEFAULT 'unknown',
         search_tsv TSVECTOR GENERATED ALWAYS AS (to_tsvector('english', text)) STORED,
         embedding vector NOT NULL
       );
     `);
     await pool.query(`
+      ALTER TABLE rag_chunks
+      ADD COLUMN IF NOT EXISTS embedding_model TEXT NOT NULL DEFAULT 'unknown';
+    `);
+    await pool.query(`
       CREATE INDEX IF NOT EXISTS idx_rag_chunks_tsv
       ON rag_chunks USING GIN (search_tsv);
+    `);
+    await pool.query(`
+      CREATE INDEX IF NOT EXISTS idx_rag_chunks_model
+      ON rag_chunks (embedding_model);
     `);
     await pool.query(`
       CREATE TABLE IF NOT EXISTS eval_runs (

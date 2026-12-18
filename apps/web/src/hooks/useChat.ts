@@ -150,6 +150,14 @@ export function useChat() {
     abortControllerRef.current?.abort();
   };
 
+  const clearMessages = () => {
+    abortControllerRef.current?.abort();
+    setMessages((prev) => prev.slice(0, 1));
+    setStreamingContent('');
+    setLiveTrace([]);
+    setLiveCitations([]);
+  };
+
   return {
     input,
     setInput,
@@ -166,5 +174,6 @@ export function useChat() {
     liveCitations,
     send,
     stop,
+    clearMessages,
   };
 }
