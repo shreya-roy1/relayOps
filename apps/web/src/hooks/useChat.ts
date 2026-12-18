@@ -52,6 +52,11 @@ export function useChat() {
       content: prompt,
     };
 
+    const history = messages
+      .filter((m) => m.id !== 'welcome')
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+
     setMessages((prev) => [...prev, userMessage]);
     if (!overridePrompt) setInput('');
     setStreamingContent('');
@@ -71,7 +76,7 @@ export function useChat() {
       const response = await fetch(apiUrl('/chat/stream'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt, strategy, topK, alpha }),
+        body: JSON.stringify({ prompt, history, strategy, topK, alpha }),
         signal: controller.signal,
       });
 

@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  OnModuleInit,
+} from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { GoogleGenAI } from '@google/genai';
 import { parse as parseCsv } from 'csv-parse/sync';
@@ -123,7 +128,32 @@ export class RagService implements OnModuleInit {
         updatedAt: new Date(r.updated_at).toISOString(),
       }));
     }
-    return Array.from(this.documents.values());
+    return Array.from(this.documents.values()).sort((a, b) =>
+      b.updatedAt.localeCompare(a.updatedAt),
+    );
+  }
+
+  async deleteDocument(id: string): Promise<{ deleted: boolean; id: string }> {
+    const cleanId = id.trim();
+    if (!cleanId) {
+      throw new BadRequestException('Document id is required');
+    }
+
+    if (this.db.isEnabled()) {
+      const res = await this.db.query(
+        'DELETE FROM rag_documents WHERE id = $1',
+        [cleanId],
+      );
+      return { deleted: (res.rowCount ?? 0) > 0, id: cleanId };
+    }
+
+    const existed = this.documents.delete(cleanId);
+    for (let i = this.chunks.length - 1; i >= 0; i--) {
+      if (this.chunks[i].docId === cleanId) {
+        this.chunks.splice(i, 1);
+      }
+    }
+    return { deleted: existed, id: cleanId };
   }
 
   async ingestFile(params: {
@@ -133,7 +163,20 @@ export class RagService implements OnModuleInit {
     title?: string;
     category?: string;
   }): Promise<RagDocument> {
+    const allowedExts = new Set(['pdf', 'csv', 'txt', 'md']);
     const ext = params.originalname.split('.').pop()?.toLowerCase() ?? '';
+    if (
+      ext &&
+      !allowedExts.has(ext) &&
+      !['application/pdf', 'text/csv', 'text/plain', 'text/markdown'].includes(
+        params.mimetype,
+      )
+    ) {
+      throw new BadRequestException(
+        `Unsupported file type ".${ext}". Allowed: .pdf, .csv, .txt, .md`,
+      );
+    }
+
     let extractedText = '';
 
     if (ext === 'pdf' || params.mimetype === 'application/pdf') {
@@ -163,7 +206,9 @@ export class RagService implements OnModuleInit {
     }
 
     if (!extractedText) {
-      throw new Error(`No readable text extracted from ${params.originalname}`);
+      throw new BadRequestException(
+        `No readable text extracted from ${params.originalname}`,
+      );
     }
 
     const baseName = params.originalname.replace(/\.[^.]+$/, '');
@@ -175,6 +220,10 @@ export class RagService implements OnModuleInit {
   }
 
   async ingestDocument(input: RagDocumentInput): Promise<RagDocument> {
+    if (!input?.title?.trim() || !input?.content?.trim()) {
+      throw new BadRequestException('title and content are required');
+    }
+
     const id =
       input.id?.trim() ||
       input.title
@@ -207,37 +256,39 @@ export class RagService implements OnModuleInit {
     }
 
     if (this.db.isEnabled()) {
-      await this.db.query(
-        `INSERT INTO rag_documents (id, title, category, content, chunk_count, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (id) DO UPDATE SET
-           title = EXCLUDED.title,
-           category = EXCLUDED.category,
-           content = EXCLUDED.content,
-           chunk_count = EXCLUDED.chunk_count,
-           updated_at = EXCLUDED.updated_at`,
-        [id, title, category, content, preparedChunks.length, updatedAt],
-      );
-
-      await this.db.query('DELETE FROM rag_chunks WHERE doc_id = $1', [id]);
-
-      for (const chunk of preparedChunks) {
-        const vectorLiteral = `[${chunk.embedding.join(',')}]`;
-        await this.db.query(
-          `INSERT INTO rag_chunks (id, doc_id, doc_title, category, chunk_index, text, tokens, embedding)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)`,
-          [
-            chunk.id,
-            chunk.docId,
-            chunk.docTitle,
-            chunk.category,
-            chunk.chunkIndex,
-            chunk.text,
-            chunk.tokens,
-            vectorLiteral,
-          ],
+      await this.db.withTransaction(async (client) => {
+        await client.query(
+          `INSERT INTO rag_documents (id, title, category, content, chunk_count, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (id) DO UPDATE SET
+             title = EXCLUDED.title,
+             category = EXCLUDED.category,
+             content = EXCLUDED.content,
+             chunk_count = EXCLUDED.chunk_count,
+             updated_at = EXCLUDED.updated_at`,
+          [id, title, category, content, preparedChunks.length, updatedAt],
         );
-      }
+
+        await client.query('DELETE FROM rag_chunks WHERE doc_id = $1', [id]);
+
+        for (const chunk of preparedChunks) {
+          const vectorLiteral = `[${chunk.embedding.join(',')}]`;
+          await client.query(
+            `INSERT INTO rag_chunks (id, doc_id, doc_title, category, chunk_index, text, tokens, embedding)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8::vector)`,
+            [
+              chunk.id,
+              chunk.docId,
+              chunk.docTitle,
+              chunk.category,
+              chunk.chunkIndex,
+              chunk.text,
+              chunk.tokens,
+              vectorLiteral,
+            ],
+          );
+        }
+      });
     } else {
       for (let i = this.chunks.length - 1; i >= 0; i--) {
         if (this.chunks[i].docId === id) {

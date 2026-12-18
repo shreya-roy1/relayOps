@@ -6,7 +6,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Resolver } from 'node:dns/promises';
-import { Pool, type QueryResult, type QueryResultRow } from 'pg';
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from 'pg';
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {
@@ -18,9 +18,12 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
   constructor(private readonly configService: ConfigService) {
     this.databaseUrl = this.configService.get<string>('DATABASE_URL')?.trim();
     if (this.databaseUrl) {
+      const rejectUnauthorized =
+        this.configService.get<string>('DATABASE_SSL_REJECT_UNAUTHORIZED') !==
+        'false';
       this.pool = new Pool({
         connectionString: this.databaseUrl,
-        ssl: { rejectUnauthorized: false },
+        ssl: { rejectUnauthorized },
         max: 10,
       });
     }
@@ -63,6 +66,9 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       const addresses = await resolver.resolve4(parsed.hostname);
       if (!addresses.length) return false;
 
+      const rejectUnauthorized =
+        this.configService.get<string>('DATABASE_SSL_REJECT_UNAUTHORIZED') !==
+        'false';
       await this.pool?.end().catch(() => {});
       this.pool = new Pool({
         host: addresses[0],
@@ -70,7 +76,7 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
         user: decodeURIComponent(parsed.username),
         password: decodeURIComponent(parsed.password),
         database: parsed.pathname.replace(/^\//, ''),
-        ssl: { rejectUnauthorized: false, servername: parsed.hostname },
+        ssl: { rejectUnauthorized, servername: parsed.hostname },
         max: 10,
       });
 
@@ -142,5 +148,23 @@ export class DatabaseService implements OnModuleInit, OnModuleDestroy {
       throw new Error('PostgreSQL pool is not initialized');
     }
     return this.pool.query<T>(text, params);
+  }
+
+  async withTransaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+    if (!this.pool) {
+      throw new Error('PostgreSQL pool is not initialized');
+    }
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const result = await fn(client);
+      await client.query('COMMIT');
+      return result;
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }

@@ -1,358 +1,108 @@
-# AI Agent - NestJS + React Boilerplate
+# SupplyChain Agentic RAG Studio
 
-> *"Good artists borrow, great artists steal."* - Igor Stravinsky  
-> So go ahead, steal this. That's what it's here for. 🎨
+Full-stack **Agentic RAG & Tool-Calling Copilot** for supply chain, procurement, cold-chain quality, and ERP operations — built with **NestJS**, **React 19**, **TypeScript**, **PostgreSQL (`pgvector` + `tsvector`)**, and **Google Gemini**.
 
----
-
-> **⚡ Currently supports:** Google Gemini  
-> **🚧 Coming soon:** OpenAI, Groq (llama), Anthropic Claude, and more — each in its own branch for a clean, focused setup  
-> **🧩 Planned:** MCP (Model Context Protocol) placeholders for future tool & context integrations - making this more than a ChatBot!
+Designed to run reliably both **with cloud keys** (Gemini + Neon PostgreSQL) and **zero-dependency offline/demo mode** (deterministic 128-d hash embeddings, in-memory BM25 + vector index, and deterministic tool-calling fallback).
 
 ---
 
-## TL;DR - Quick Start
+## Key Capabilities
 
-**Want to get started in 60 seconds?**
+- **Multi-Turn Agentic Chat with Live SSE Trace**
+  - Streams tool execution steps (`trace`), grounded chunk `citations`, and answer `tokens` over Server-Sent Events (`POST /chat/stream`).
+  - Supports **multi-turn conversation history**, **native Gemini streaming** (`generateContentStream`) for final synthesis, and **client disconnect cancellation** (`AbortController` wired to `req.on('close')`).
+  - Built-in **Markdown rendering** (zero-dependency, XSS-safe) and clickable citations that jump straight to the source document in the Knowledge Base.
+  - Responsive layout tested for both desktop and mobile viewports.
 
-```bash
-# 1. Clone this repo
-git clone https://github.com/your-username/ai-agent-nest-react-boilerplate.git
-cd ai-agent-nest-react-boilerplate
+- **Tool-Calling Supply Chain Agent**
+  1. `search_knowledge_base` — searches RFQ vendor matrices, freight & SLA policies, 3-way invoice discrepancy SOPs, and cold-chain risk playbooks using **BM25**, **Vector**, **Weighted Hybrid**, or **RRF**.
+  2. `check_inventory_and_lead_times` — queries mock ERP inventory and flags `CRITICAL_STOCKOUT_RISK` / `LOW_STOCK` / `HEALTHY` days-of-supply.
+  3. `calculate_rfq_landed_cost` — computes tariff, freight (ocean/ground vs. air), MOQ check, and defect-adjusted unit & total landed costs.
 
-# 2. Get a Gemini API key from https://ai.google.dev/
+- **Hybrid Knowledge Base & Document Ingestion**
+  - Supports raw text ingestion (`POST /rag/ingest`), file upload (`POST /rag/upload` for `.pdf`, `.csv`, `.txt`, `.md`), document deletion (`DELETE /rag/documents/:id`), and live **Retrieval Score Inspector** (`POST /rag/search`).
+  - Transactional PostgreSQL writes (`BEGIN` / `COMMIT` / `ROLLBACK`) prevent partial chunk updates during re-indexing.
+  - Paragraph-aware chunking with overlap and configurable `alpha` (vector vs. BM25 weighting).
 
-# 3. Add it to your .env file
-cp apps/server/.env.example apps/server/.env
-# Then edit apps/server/.env and add: GEMINI_API_KEY=your_key_here
-
-# 4. Install & run
-pnpm install
-pnpm dev
-
-# 5. Open http://localhost:5173
-```
-
-**That's it.** You now have a working AI agent with a chat interface.
+- **Retrieval Eval Lab**
+  - Benchmarks **BM25**, **Vector**, **Weighted Hybrid**, and **RRF (Reciprocal Rank Fusion)** across a 6-case golden supply-chain dataset (`Recall@K`, `MRR`, `Fact Coverage`, average latency, estimated context tokens/query).
+  - Displays expandable **per-case breakdowns** and persisted run history (`GET /eval/history`) when PostgreSQL is connected.
 
 ---
 
-## What Is This?
+## Architecture
 
-This is a **production-ready monorepo boilerplate** for building **AI-powered agents** and **chatbots**.
-
-### Who is this for?
-
-- Developers who want to build **agentic AI applications**
-- Teams prototyping **chatbot interfaces** with modern LLMs
-- Anyone tired of stitching together boilerplate from scratch
-- Hackers who prefer a **starting point** over a rigid framework
-
-### What's included?
-
-- **TypeScript** — type-safe from end to end
-- **NestJS** — backend API & agent orchestration
-- **React** — chat-based frontend UI
-- **Shared packages** — reusable types & utilities
-- **Gemini integration** — ready to chat with Google's AI models
-- **Clean architecture** — designed to scale and adapt
-
-**This is NOT a locked framework.**  
-Copy it. Fork it. Gut it. Rebuild it. Make it yours.
-
----
-
-## Demo
-
-![AI Agent Demo](./docs/images/chat-bot.gif)
-
----
-
-## Monorepo Structure
-
-```txt
-apps/
-  server/        # NestJS backend (API + AI agent logic)
-  web/           # React frontend (chat UI)
-
-Each app is isolated with its own:
-- Environment variables
-- Dependencies
-- Lifecycle
-
-But they can share common code where it makes sense.
+```mermaid
+flowchart LR
+  UI["React 19 + Vite UI<br/>(Desktop & Mobile)"] -->|SSE POST /chat/stream| API["NestJS API<br/>(Node / Vercel Serverless)"]
+  UI -->|REST /rag/*, /eval/*| API
+  API --> Agent["AgentService<br/>(Gemini ReAct / Fallback)"]
+  Agent --> Tools["ERP & Landed Cost Tools"]
+  Agent --> RAG["RagService<br/>(BM25 + Vector + Hybrid + RRF)"]
+  RAG --> DB["Neon PostgreSQL<br/>(pgvector + tsvector GIN)"]
+  RAG -.->|Zero-config fallback| Mem["In-Memory Index<br/>(128-d Hash Embeddings)"]
 ```
 
 ---
 
-## Getting Started — The Full Guide
+## API Overview
 
-### 1. Clone the repository
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| `GET` | `/chat/status` | Active agent mode, embedding mode, storage mode, indexed document count |
+| `POST` | `/chat/stream` | SSE stream (`trace`, `citations`, `token`, `done`) with multi-turn `history` & disconnect cancellation |
+| `GET` | `/rag/documents` | List indexed documents (`updated_at DESC`) |
+| `POST` | `/rag/ingest` | Chunk, embed, and transactionally index a document |
+| `POST` | `/rag/upload` | Upload & index `.pdf`, `.csv`, `.txt`, or `.md` (10 MB limit) |
+| `DELETE` | `/rag/documents/:id` | Delete a document and cascade-remove its chunks |
+| `POST` | `/rag/search` | Search chunks with `strategy` (`hybrid`, `rrf`, `bm25`, `vector`), `topK`, and `alpha` |
+| `GET` | `/eval/dataset` | Golden Q&A benchmark dataset |
+| `GET` | `/eval/history` | Recent persisted benchmark runs (PostgreSQL) |
+| `POST` | `/eval/run` | Execute benchmark across all 4 retrieval strategies |
 
-```bash
-git clone https://github.com/your-username/ai-agent-nest-react-boilerplate.git
-cd ai-agent-nest-react-boilerplate
-```
+---
 
-### 2. Set up environment variables
+## Quick Start
 
-This boilerplate currently uses **Google Gemini** as the LLM provider.
+### 1. Environment variables (optional)
 
-#### Backend (apps/server)
-
-**Step 1:** Copy the example env file
-
-```bash
-cp apps/server/.env.example apps/server/.env
-```
-
-**Step 2:** Get a Gemini API key
-
-1. Visit [Google AI Studio](https://ai.google.dev/)
-2. Sign in with your Google account
-3. Click "Get API Key"
-4. Generate a new API key
-
-**Step 3:** Add your API key to `.env`
-
-Open `apps/server/.env` and add:
+Copy `apps/server/.env_example` to `apps/server/.env`. All keys are optional — omitting them starts the app in zero-config in-memory + deterministic fallback mode.
 
 ```env
-GEMINI_API_KEY=your_actual_api_key_here
+DATABASE_URL=postgresql://user:password@host/neondb?sslmode=require
+DATABASE_SSL_REJECT_UNAUTHORIZED=true
+GEMINI_API_KEY=your_gemini_api_key_here
+GEMINI_MODEL=gemini-2.5-flash
+CORS_ORIGIN=http://localhost:5173
+PORT=3000
 ```
 
-> ⚠️ **Important:** `.env` files are **not committed** to the repository.  
-> Only `.env.example` files are tracked in Git.
-
-#### Frontend (apps/web)
-
-No environment variables needed for the frontend in the default setup.  
-If you add them later, follow the same pattern:
+### 2. Install & run
 
 ```bash
-cp apps/web/.env.example apps/web/.env
+corepack pnpm install
+corepack pnpm dev
 ```
 
----
+- Web UI: `http://localhost:5173`
+- API Server: `http://localhost:3000`
 
-### 3. Install dependencies
-
-You can use **pnpm** (recommended) or **npm**.
-
-#### Using pnpm (faster, better for monorepos)
+### 3. Test, lint & build
 
 ```bash
-pnpm install
-```
-
-#### Using npm
-
-```bash
-npm install
+corepack pnpm test    # Jest unit tests (RAG, Eval, Agent tools)
+corepack pnpm lint    # ESLint checks (web + server)
+corepack pnpm build   # Production builds (NestJS + Vite)
 ```
 
 ---
 
-### 4. Run the project (development mode)
-
-From the repository root, run:
-
-```bash
-pnpm dev
-```
-
-or
-
-```bash
-npm run dev
-```
-
-This command will start **both**:
-
-- 🟢 **NestJS backend** — API server (usually on `http://localhost:3000`)
-- 🔵 **React frontend** — Chat UI (usually on `http://localhost:5173`)
-
----
-
-### 5. Open the app
-
-Once everything is running, open your browser and go to:
-
-```
-http://localhost:5173
-```
-
-You should see the chat interface. Start typing to interact with your AI agent!
-
----
-
-## LLM Support
-
-### Currently Available: Google Gemini
-
-This boilerplate uses **Google Gemini** out of the box (main branch).
-
-### Coming Soon: Multiple LLM Providers
-
-Additional LLM providers will be added as **separate branches**:
-
-- 🔜 **`openai`** branch — GPT-4, GPT-4 Turbo, GPT-4o
-- 🔜 **`anthropic`** branch — Claude 3.5 Sonnet, Claude 3 Opus
-- 🔜 **`ollama`** branch — Local/self-hosted models (Llama, Mistral, etc.)
-
-> 💡 **Why separate branches?**  
-> Each LLM has its own setup, dependencies, and patterns.  
-> Branches let you choose the provider you need without unnecessary bloat or conflicts.
-
-### Want to Add Your Own Provider?
-
-The architecture is designed to be **swappable**.
-
-Check out `apps/server/src/llm/` to see how providers are structured.  
-Creating a new provider is straightforward — follow the existing patterns and you're good to go.
-
----
-
-## About This Boilerplate
-
-### Philosophy
-
-This is a **boilerplate**, not a **framework**.
-
-That means:
-
-- ✅ You are **encouraged** to copy files
-- ✅ You are **encouraged** to remove parts
-- ✅ You are **encouraged** to reshape the architecture
-- ✅ You are **encouraged** to reuse whatever helps you
-
-The goal is to provide a **clean, opinionated starting point** for AI-driven applications — without over-engineering.
-
-### Design Principles
-
-- **Type-safe everywhere** — Strict TypeScript configuration
-- **Separation of concerns** — Backend logic, frontend UI, shared code
-- **Environment isolation** — Each app has its own config
-- **Extensible** — Add new LLMs, tools, features easily
-- **Not prescriptive** — Take what you need, leave what you don't
-
----
-
-## Scripts Reference
-
-From the monorepo root:
-
-```bash
-# Development mode (starts both apps)
-pnpm dev
-
-# Build everything
-pnpm build
-
-# Run tests
-pnpm test
-
-# Lint code
-pnpm lint
-
-# Type-check everything
-pnpm type-check
-```
-
-For individual apps:
-
-```bash
-# Backend only
-pnpm --filter server dev
-
-# Frontend only
-pnpm --filter web dev
-```
-
----
-
-## Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| **Language** | TypeScript |
-| **Backend** | NestJS |
-| **Frontend** | React + Vite |
-| **LLM** | Google Gemini (swappable) |
-| **Package Manager** | pnpm (or npm) |
-| **Monorepo** | Turborepo / pnpm workspaces |
-
----
-
-## Project Structure Details
-
-```txt
-ai-agent-nest-react-boilerplate/
-├── apps/
-│   ├── server/              # NestJS backend
-│   │   ├── src/
-│   │   │   ├── agent/       # AI agent logic
-│   │   │   ├── llm/         # LLM provider integrations
-│   │   │   ├── chat/        # Chat API endpoints
-│   │   │   └── main.ts      # App entry point
-│   │   ├── .env.example     # Example environment file - that's the one you need to modify
-│   │   └── package.json
-│   │
-│   └── web/                 # React frontend
-│       ├── src/
-│       │   ├── components/  # React components
-│       │   ├── hooks/       # Custom hooks
-│       │   └── App.tsx      # Main app component
-│       └── package.json
-│
-├── package.json             # Root workspace config
-└── pnpm-workspace.yaml      # Workspace definition
-```
-
----
-
-## License & Usage
-
-**Use it freely.**
-
-There are **no restrictions** on copying or adapting parts of the codebase.
-
-If this helps you build something useful or interesting - **that's exactly the point.**
-
----
-
-## Contributing
-
-Found a bug? Have an idea? Want to add a feature?
-
-- Open an issue
-- Submit a PR
-- Fork it and make it your own
-
-All contributions are welcome.
-
----
-
-## Notes
-
-- ✅ Strict TypeScript configuration
-- ✅ Type-only imports enforced
-- ✅ Environment variables are app-scoped (server / web)
-- ✅ Designed to scale beyond a single agent or UI
-- ✅ No vendor lock-in — swap out any piece you want
-
----
-
-## Questions?
-
-If you're stuck, check:
-
-1. The [issues page](https://github.com/your-username/ai-agent-nest-react-boilerplate/issues)
-2. Your `.env` file (is your API key correct?)
-3. Your console logs (errors are usually helpful)
-
----
-
-**Happy hacking** 🚀
-
-*Now go build something interesting.*
+## Engineering Tradeoffs & Production Notes
+
+- **Zero-config fallback vs. real embeddings:** Deterministic 128-d hashed token/trigram vectors guarantee the demo, CI tests, and offline evaluation always work without API keys, while `text-embedding-004` + Gemini ReAct activate automatically when `GEMINI_API_KEY` is provided.
+- **Database TLS:** TLS certificate verification is strict by default (`DATABASE_SSL_REJECT_UNAUTHORIZED=true`). Set it to `false` only for local/self-signed PostgreSQL instances.
+- **Serverless deployment:** `api/index.ts` and `vercel.json` wrap the NestJS Express adapter for Vercel Functions with lazy `pdf-parse` loading to keep cold starts fast.
+- **Next steps:**
+  - Add DTO validation (`class-validator` / `zod`) and rate limiting (`@nestjs/throttler`) for public multi-tenant hosting.
+  - Store `embedding_model` per chunk and add a `pgvector` HNSW index for large-scale corpora.
+  - Commit `pnpm-lock.yaml` with a pinned `packageManager` field for deterministic `--frozen-lockfile` CI installs.

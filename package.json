@@ -1,11 +1,12 @@
 {
-  "name": "ai-agent-nest-react-boilerplate",
-  "version": "0.1.0",
+  "name": "supplychain-agentic-rag-studio",
+  "version": "1.0.0",
   "private": true,
-  "description": "Monorepo boilerplate for an AI agent built with TypeScript, NestJS and React.",
+  "description": "Full-stack Supply Chain & Procurement Agentic RAG Studio with Hybrid/RRF retrieval, ERP tool-calling, SSE streaming, and an Eval Lab (NestJS + React + pgvector).",
   "scripts": {
-    "lint": "echo \"No lint configured yet\"",
-    "build": "echo \"No build configured yet\"",
+    "lint": "corepack pnpm --filter web lint && corepack pnpm --filter server lint",
+    "build": "corepack pnpm --filter server build && corepack pnpm --filter web build",
+    "test": "corepack pnpm --filter server test",
     "dev": "concurrently -n SERVER,WEB -c blue,green \"corepack pnpm --filter server start:dev\" \"corepack pnpm --filter web dev\""
   },
   "devDependencies": {

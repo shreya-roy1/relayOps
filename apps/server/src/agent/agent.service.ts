@@ -30,6 +30,11 @@ export interface CitationItem {
   snippet: string;
 }
 
+export interface ConversationTurn {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export type AgentStreamEvent =
   | { type: 'trace'; step: AgentTraceStep }
   | { type: 'citations'; citations: CitationItem[] }
@@ -73,41 +78,70 @@ export class AgentService {
 
   async *streamResponse(params: {
     prompt: string;
+    history?: ConversationTurn[];
     strategy?: RetrievalStrategy;
     topK?: number;
     alpha?: number;
+    signal?: AbortSignal;
   }): AsyncGenerator<AgentStreamEvent> {
     const started = performance.now();
     const strategy: RetrievalStrategy = params.strategy ?? 'hybrid';
     const topK = params.topK ?? 4;
     const alpha = params.alpha ?? 0.6;
+    const history = (params.history ?? []).slice(-12);
+
+    if (params.signal?.aborted) return;
 
     if (this.genAI) {
       try {
-        yield* this.runGeminiReactLoop(params.prompt, { strategy, topK, alpha }, started);
+        yield* this.runGeminiReactLoop(
+          params.prompt,
+          history,
+          { strategy, topK, alpha },
+          started,
+          params.signal,
+        );
         return;
       } catch (err) {
+        if (params.signal?.aborted) return;
         this.logger.warn(
           `Gemini ReAct loop failed, falling back to deterministic agent: ${err instanceof Error ? err.message : String(err)}`,
         );
       }
     }
 
-    yield* this.runDeterministicFallback(params.prompt, { strategy, topK, alpha }, started);
+    yield* this.runDeterministicFallback(
+      params.prompt,
+      { strategy, topK, alpha },
+      started,
+      params.signal,
+    );
   }
 
   private async *runGeminiReactLoop(
     prompt: string,
+    history: ConversationTurn[],
     defaults: { strategy: RetrievalStrategy; topK: number; alpha: number },
     started: number,
+    signal?: AbortSignal,
   ): AsyncGenerator<AgentStreamEvent> {
     if (!this.genAI) return;
 
-    const contents: Content[] = [{ role: 'user', parts: [{ text: prompt }] }];
+    const contents: Content[] = [
+      ...history
+        .filter((t) => t.content.trim().length > 0)
+        .map((t) => ({
+          role: t.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: t.content }],
+        })),
+      { role: 'user', parts: [{ text: prompt }] },
+    ];
     let toolCallsCount = 0;
     let finalText = '';
 
     for (let turn = 0; turn < 4; turn++) {
+      if (signal?.aborted) return;
+
       const response = await this.genAI.models.generateContent({
         model: this.modelName,
         contents,
@@ -131,6 +165,8 @@ export class AgentService {
       const responseParts: Part[] = [];
 
       for (const fc of functionCalls) {
+        if (signal?.aborted) return;
+
         const toolName = fc.name ?? 'unknown_tool';
         const args = (fc.args ?? {}) as Record<string, unknown>;
         const stepId = `step-${++toolCallsCount}`;
@@ -186,17 +222,33 @@ export class AgentService {
       contents.push({ role: 'user', parts: responseParts });
     }
 
-    if (!finalText) {
-      const synth = await this.genAI.models.generateContent({
+    if (finalText) {
+      for (const chunk of this.chunkTokens(finalText)) {
+        if (signal?.aborted) return;
+        yield { type: 'token', token: chunk };
+      }
+    } else {
+      const stream = await this.genAI.models.generateContentStream({
         model: this.modelName,
         contents,
         config: { systemInstruction: SYSTEM_INSTRUCTION },
       });
-      finalText = synth.text ?? 'Completed tool execution, but no summary was generated.';
-    }
 
-    for (const chunk of this.chunkTokens(finalText)) {
-      yield { type: 'token', token: chunk };
+      let emittedAny = false;
+      for await (const chunk of stream) {
+        if (signal?.aborted) return;
+        const text = chunk?.text;
+        if (typeof text === 'string' && text.length > 0) {
+          emittedAny = true;
+          yield { type: 'token', token: text };
+        }
+      }
+      if (!emittedAny) {
+        yield {
+          type: 'token',
+          token: 'Completed tool execution, but no summary was generated.',
+        };
+      }
     }
 
     yield {
@@ -213,6 +265,7 @@ export class AgentService {
     prompt: string,
     defaults: { strategy: RetrievalStrategy; topK: number; alpha: number },
     started: number,
+    signal?: AbortSignal,
   ): AsyncGenerator<AgentStreamEvent> {
     let toolCallsCount = 0;
     const lower = prompt.toLowerCase();
@@ -376,6 +429,7 @@ export class AgentService {
 
     const finalAnswer = sections.join('\n\n');
     for (const chunk of this.chunkTokens(finalAnswer)) {
+      if (signal?.aborted) return;
       yield { type: 'token', token: chunk };
       await new Promise((r) => setTimeout(r, 12));
     }

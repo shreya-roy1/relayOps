@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { EvalLab } from './components/EvalLab';
 import { KnowledgeBase } from './components/KnowledgeBase';
+import { MarkdownText } from './components/MarkdownText';
 import { useChat } from './hooks/useChat';
 import type { RetrievalStrategy } from './types/chat.types';
 import { apiUrl } from './utils/api';
@@ -17,6 +18,7 @@ const SAMPLE_PROMPTS = [
 
 function App() {
   const [activeTab, setActiveTab] = useState<Tab>('chat');
+  const [focusedDocId, setFocusedDocId] = useState<string | null>(null);
   const [statusInfo, setStatusInfo] = useState<{
     agentMode: string;
     embeddingMode: string;
@@ -31,6 +33,8 @@ function App() {
     setStrategy,
     topK,
     setTopK,
+    alpha,
+    setAlpha,
     messages,
     isStreaming,
     streamingContent,
@@ -40,12 +44,21 @@ function App() {
     stop,
   } = useChat();
 
-  useEffect(() => {
+  const refreshStatus = useCallback(() => {
     fetch(apiUrl('/chat/status'))
       .then((r) => r.json())
       .then((d) => setStatusInfo(d))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    refreshStatus();
+  }, [refreshStatus]);
+
+  const openCitationInKb = (docId: string) => {
+    setFocusedDocId(docId);
+    setActiveTab('kb');
+  };
 
   return (
     <div className="studio-shell">
@@ -135,6 +148,20 @@ function App() {
                     ))}
                   </select>
                 </label>
+                {strategy === 'hybrid' && (
+                  <label className="alpha-label" title="Vector weight in hybrid score">
+                    Alpha: <strong>{alpha.toFixed(2)}</strong>
+                    <input
+                      type="range"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={alpha}
+                      onChange={(e) => setAlpha(Number(e.target.value))}
+                      disabled={isStreaming}
+                    />
+                  </label>
+                )}
               </div>
             </div>
 
@@ -172,18 +199,26 @@ function App() {
                     </details>
                   )}
 
-                  <div className="msg-content">{msg.content}</div>
+                  <div className="msg-content">
+                    {msg.role === 'assistant' ? (
+                      <MarkdownText content={msg.content} />
+                    ) : (
+                      msg.content
+                    )}
+                  </div>
 
                   {msg.citations && msg.citations.length > 0 && (
                     <div className="citations-row">
                       {msg.citations.map((c) => (
-                        <span
+                        <button
                           key={c.chunkId}
-                          className="citation-pill"
-                          title={c.snippet}
+                          type="button"
+                          className="citation-pill citation-btn"
+                          title={`Open in Knowledge Base: ${c.snippet}`}
+                          onClick={() => openCitationInKb(c.docId)}
                         >
                           [{c.docId}] score {c.score.toFixed(2)}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -211,14 +246,24 @@ function App() {
                     </details>
                   )}
                   <div className="msg-content">
-                    {streamingContent || 'Running tools and retrieving grounded context...'}
+                    {streamingContent ? (
+                      <MarkdownText content={streamingContent} />
+                    ) : (
+                      'Running tools and retrieving grounded context...'
+                    )}
                   </div>
                   {liveCitations.length > 0 && (
                     <div className="citations-row">
                       {liveCitations.map((c) => (
-                        <span key={c.chunkId} className="citation-pill" title={c.snippet}>
+                        <button
+                          key={c.chunkId}
+                          type="button"
+                          className="citation-pill citation-btn"
+                          title={c.snippet}
+                          onClick={() => openCitationInKb(c.docId)}
+                        >
                           [{c.docId}] score {c.score.toFixed(2)}
-                        </span>
+                        </button>
                       ))}
                     </div>
                   )}
@@ -253,7 +298,13 @@ function App() {
           </div>
         )}
 
-        {activeTab === 'kb' && <KnowledgeBase />}
+        {activeTab === 'kb' && (
+          <KnowledgeBase
+            focusedDocId={focusedDocId}
+            onClearFocus={() => setFocusedDocId(null)}
+            onCorpusChange={refreshStatus}
+          />
+        )}
         {activeTab === 'eval' && <EvalLab />}
       </main>
     </div>

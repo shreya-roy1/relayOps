@@ -61,4 +61,48 @@ describe('RagService (in-memory mode)', () => {
     });
     expect(search.hits[0].docId).toBe(doc.id);
   });
+
+  it('deletes documents and removes their chunks from search', async () => {
+    const doc = await service.ingestDocument({
+      id: 'temp-sop-delete-test',
+      title: 'Temporary Customs SOP',
+      category: 'Test',
+      content: 'UniqueTokenXYZ99 customs clearance rule for testing deletion.',
+    });
+
+    const before = await service.search({
+      query: 'UniqueTokenXYZ99',
+      strategy: 'bm25',
+      topK: 3,
+    });
+    expect(before.hits[0]?.docId).toBe(doc.id);
+
+    const deleted = await service.deleteDocument(doc.id);
+    expect(deleted.deleted).toBe(true);
+
+    const after = await service.search({
+      query: 'UniqueTokenXYZ99',
+      strategy: 'bm25',
+      topK: 3,
+    });
+    expect(after.hits.some((h) => h.docId === doc.id)).toBe(false);
+  });
+
+  it('rejects unsupported file types and empty uploads with BadRequestException', async () => {
+    await expect(
+      service.ingestFile({
+        buffer: Buffer.from('MZ...', 'utf-8'),
+        originalname: 'malware.exe',
+        mimetype: 'application/octet-stream',
+      }),
+    ).rejects.toThrow(/Unsupported file type/i);
+
+    await expect(
+      service.ingestFile({
+        buffer: Buffer.from('   ', 'utf-8'),
+        originalname: 'empty.txt',
+        mimetype: 'text/plain',
+      }),
+    ).rejects.toThrow(/No readable text/i);
+  });
 });

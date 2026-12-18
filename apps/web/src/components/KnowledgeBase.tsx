@@ -23,11 +23,23 @@ interface SearchHit {
   vectorScore: number;
 }
 
-export function KnowledgeBase() {
+interface KnowledgeBaseProps {
+  focusedDocId?: string | null;
+  onClearFocus?: () => void;
+  onCorpusChange?: () => void;
+}
+
+export function KnowledgeBase({
+  focusedDocId,
+  onClearFocus,
+  onCorpusChange,
+}: KnowledgeBaseProps) {
   const [docs, setDocs] = useState<RagDoc[]>([]);
   const [embeddingMode, setEmbeddingMode] = useState<string>('');
   const [storageMode, setStorageMode] = useState<string>('');
   const [loadingDocs, setLoadingDocs] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Procurement / Policy');
@@ -49,34 +61,88 @@ export function KnowledgeBase() {
 
   const fetchDocs = async () => {
     setLoadingDocs(true);
+    setErrorMsg('');
     try {
       const res = await fetch(apiUrl('/rag/documents'));
+      if (!res.ok) {
+        throw new Error(`Failed to load documents (${res.status})`);
+      }
       const data = await res.json();
       setDocs(data.documents ?? []);
       setEmbeddingMode(data.embeddingMode ?? '');
       setStorageMode(data.storageMode ?? '');
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to load documents');
     } finally {
       setLoadingDocs(false);
     }
   };
 
   useEffect(() => {
-    void fetchDocs();
+    let cancelled = false;
+    fetch(apiUrl('/rag/documents'))
+      .then((res) => {
+        if (!res.ok) throw new Error(`Failed to load documents (${res.status})`);
+        return res.json();
+      })
+      .then((data) => {
+        if (cancelled) return;
+        setDocs(data.documents ?? []);
+        setEmbeddingMode(data.embeddingMode ?? '');
+        setStorageMode(data.storageMode ?? '');
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setErrorMsg(err instanceof Error ? err.message : 'Failed to load documents');
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  const handleDelete = async (id: string) => {
+    if (deletingId) return;
+    setDeletingId(id);
+    setErrorMsg('');
+    try {
+      const res = await fetch(apiUrl(`/rag/documents/${encodeURIComponent(id)}`), {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Delete failed (${res.status})`);
+      }
+      if (focusedDocId === id) onClearFocus?.();
+      await fetchDocs();
+      onCorpusChange?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete document');
+    } finally {
+      setDeletingId(null);
+    }
+  };
 
   const handleIngest = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !content.trim() || ingesting) return;
     setIngesting(true);
+    setErrorMsg('');
     try {
-      await fetch(apiUrl('/rag/ingest'), {
+      const res = await fetch(apiUrl('/rag/ingest'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title, category, content }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Ingest failed (${res.status})`);
+      }
       setTitle('');
       setContent('');
       await fetchDocs();
+      onCorpusChange?.();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to ingest document');
     } finally {
       setIngesting(false);
     }
@@ -87,6 +153,7 @@ export function KnowledgeBase() {
     if (!file || uploadingFile) return;
     setUploadingFile(true);
     setUploadStatus('');
+    setErrorMsg('');
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -102,8 +169,11 @@ export function KnowledgeBase() {
       const created = await res.json();
       setUploadStatus(`Indexed "${created.title}" (${created.chunkCount} chunks)`);
       await fetchDocs();
+      onCorpusChange?.();
     } catch (err) {
-      setUploadStatus(err instanceof Error ? err.message : 'Upload failed');
+      const msg = err instanceof Error ? err.message : 'Upload failed';
+      setUploadStatus(msg);
+      setErrorMsg(msg);
     } finally {
       setUploadingFile(false);
       e.target.value = '';
@@ -114,18 +184,25 @@ export function KnowledgeBase() {
     e.preventDefault();
     if (!query.trim() || searching) return;
     setSearching(true);
+    setErrorMsg('');
     try {
       const res = await fetch(apiUrl('/rag/search'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, strategy, topK, alpha }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Search failed (${res.status})`);
+      }
       const data = await res.json();
       setHits(data.hits ?? []);
       setSearchMeta({
         latencyMs: data.latencyMs,
         embeddingMode: data.embeddingMode,
       });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Search failed');
     } finally {
       setSearching(false);
     }
@@ -147,12 +224,28 @@ export function KnowledgeBase() {
           </button>
         </div>
 
+        {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
         <div className="doc-list">
           {docs.map((doc) => (
-            <div key={doc.id} className="doc-item">
+            <div
+              key={doc.id}
+              className={`doc-item ${focusedDocId === doc.id ? 'focused' : ''}`}
+            >
               <div className="doc-item-top">
                 <span className="badge">{doc.category}</span>
-                <span className="muted">{doc.chunkCount} chunks</span>
+                <div className="doc-item-actions">
+                  <span className="muted">{doc.chunkCount} chunks</span>
+                  <button
+                    type="button"
+                    className="btn-delete-mini"
+                    onClick={() => void handleDelete(doc.id)}
+                    disabled={deletingId === doc.id}
+                    title="Delete document"
+                  >
+                    {deletingId === doc.id ? '...' : '×'}
+                  </button>
+                </div>
               </div>
               <h3>{doc.title}</h3>
               <code className="doc-id">{doc.id}</code>

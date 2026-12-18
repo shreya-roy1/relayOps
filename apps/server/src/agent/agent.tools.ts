@@ -172,7 +172,7 @@ export const AGENT_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         strategy: {
           type: Type.STRING,
-          description: 'Retrieval strategy: hybrid, bm25, or vector.',
+          description: 'Retrieval strategy: hybrid, rrf, bm25, or vector.',
         },
         topK: {
           type: Type.NUMBER,

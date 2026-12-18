@@ -10,6 +10,15 @@ interface EvalCase {
   expectedFacts: string[];
 }
 
+interface StrategyCaseResult {
+  caseId: string;
+  matchedDocIds: string[];
+  hitExpectedDoc: boolean;
+  reciprocalRank: number;
+  factCoverage: number;
+  latencyMs: number;
+}
+
 interface StrategyResult {
   strategy: RetrievalStrategy;
   recallAtK: number;
@@ -17,6 +26,7 @@ interface StrategyResult {
   factCoverage: number;
   avgLatencyMs: number;
   estContextTokensPerQuery: number;
+  perCase?: StrategyCaseResult[];
 }
 
 interface BenchmarkResponse {
@@ -31,28 +41,45 @@ interface BenchmarkResponse {
 
 export function EvalLab() {
   const [dataset, setDataset] = useState<EvalCase[]>([]);
+  const [history, setHistory] = useState<BenchmarkResponse[]>([]);
   const [topK, setTopK] = useState(3);
   const [alpha, setAlpha] = useState(0.6);
   const [running, setRunning] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
   const [benchmark, setBenchmark] = useState<BenchmarkResponse | null>(null);
+
+  const loadHistory = () => {
+    fetch(apiUrl('/eval/history'))
+      .then((r) => (r.ok ? r.json() : { runs: [] }))
+      .then((data) => setHistory(data.runs ?? []))
+      .catch(() => {});
+  };
 
   useEffect(() => {
     fetch(apiUrl('/eval/dataset'))
       .then((r) => r.json())
       .then((data) => setDataset(data.dataset ?? []))
       .catch(() => {});
+    loadHistory();
   }, []);
 
   const runBenchmark = async () => {
     setRunning(true);
+    setErrorMsg('');
     try {
       const res = await fetch(apiUrl('/eval/run'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ topK, alpha }),
       });
+      if (!res.ok) {
+        throw new Error(`Benchmark failed (${res.status})`);
+      }
       const data = await res.json();
       setBenchmark(data);
+      loadHistory();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Benchmark failed');
     } finally {
       setRunning(false);
     }
@@ -97,6 +124,8 @@ export function EvalLab() {
           </label>
         </div>
 
+        {errorMsg && <div className="error-banner">{errorMsg}</div>}
+
         {benchmark && (
           <div className="table-wrap">
             <div className="meta-bar">
@@ -134,9 +163,88 @@ export function EvalLab() {
                 ))}
               </tbody>
             </table>
+
+            {benchmark.results.some((r) => r.perCase && r.perCase.length > 0) && (
+              <details className="trace-box" style={{ marginTop: '0.85rem' }}>
+                <summary>Per-Case Breakdown ({benchmark.results[0]?.perCase?.length ?? 0} cases)</summary>
+                <div className="table-wrap">
+                  <table className="eval-table">
+                    <thead>
+                      <tr>
+                        <th>Strategy</th>
+                        <th>Case ID</th>
+                        <th>Hit</th>
+                        <th>RR</th>
+                        <th>Fact Cov.</th>
+                        <th>Latency</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {benchmark.results.flatMap((row) =>
+                        (row.perCase ?? []).map((c) => (
+                          <tr key={`${row.strategy}-${c.caseId}`}>
+                            <td>
+                              <span className={`strategy-tag ${row.strategy}`}>
+                                {row.strategy.toUpperCase()}
+                              </span>
+                            </td>
+                            <td>
+                              <code>{c.caseId}</code>
+                            </td>
+                            <td>{c.hitExpectedDoc ? '✓' : '✗'}</td>
+                            <td>{c.reciprocalRank.toFixed(2)}</td>
+                            <td>{(c.factCoverage * 100).toFixed(0)}%</td>
+                            <td>{c.latencyMs.toFixed(2)} ms</td>
+                          </tr>
+                        )),
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            )}
           </div>
         )}
       </section>
+
+      {history.length > 0 && (
+        <section className="card">
+          <h3>Recent Persisted Benchmark Runs ({history.length})</h3>
+          <div className="table-wrap">
+            <table className="eval-table">
+              <thead>
+                <tr>
+                  <th>Ran At</th>
+                  <th>Top-K</th>
+                  <th>Alpha</th>
+                  <th>Embedding</th>
+                  <th>Best MRR</th>
+                </tr>
+              </thead>
+              <tbody>
+                {history.map((run, idx) => {
+                  const best = [...run.results].sort((a, b) => b.mrr - a.mrr)[0];
+                  return (
+                    <tr key={`${run.ranAt}-${idx}`}>
+                      <td>{new Date(run.ranAt).toLocaleString()}</td>
+                      <td>{run.topK}</td>
+                      <td>{run.alpha.toFixed(2)}</td>
+                      <td>
+                        <code>{run.embeddingMode}</code>
+                      </td>
+                      <td>
+                        {best
+                          ? `${best.strategy.toUpperCase()} (${best.mrr.toFixed(3)})`
+                          : '—'}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
 
       <section className="card">
         <h3>Golden Evaluation Dataset ({dataset.length} Cases)</h3>

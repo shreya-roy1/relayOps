@@ -2,7 +2,10 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
+  NotFoundException,
+  Param,
   Post,
   UploadedFile,
   UseInterceptors,
@@ -36,8 +39,22 @@ export class RagController {
     };
   }
 
+  @Delete('documents/:id')
+  async deleteDocument(
+    @Param('id') id: string,
+  ): Promise<{ deleted: boolean; id: string }> {
+    const result = await this.ragService.deleteDocument(id);
+    if (!result.deleted) {
+      throw new NotFoundException(`Document "${id}" not found`);
+    }
+    return result;
+  }
+
   @Post('ingest')
   async ingest(@Body() body: RagDocumentInput): Promise<RagDocument> {
+    if (!body?.title?.trim() || !body?.content?.trim()) {
+      throw new BadRequestException('title and content are required');
+    }
     return this.ragService.ingestDocument(body);
   }
 

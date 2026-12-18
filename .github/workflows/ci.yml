@@ -18,4 +18,5 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile=false
       - run: corepack pnpm --filter server test
       - run: corepack pnpm --filter server build
+      - run: corepack pnpm --filter web lint
       - run: corepack pnpm --filter web build

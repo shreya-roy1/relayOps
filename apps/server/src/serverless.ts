@@ -17,7 +17,7 @@ async function ensureInitialized(): Promise<void> {
         origin: process.env.CORS_ORIGIN
           ? process.env.CORS_ORIGIN.split(',')
           : true,
-        methods: ['GET', 'POST', 'OPTIONS'],
+        methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
       });
       await app.init();
     })();
