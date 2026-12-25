@@ -1,3 +1,4 @@
+import { ConfigService } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AgentService } from '../agent/agent.service';
 import { RagService } from '../rag/rag.service';
@@ -15,6 +16,12 @@ describe('ChatController', () => {
           useValue: {
             getMode: jest.fn().mockReturnValue('deterministic-fallback'),
             streamResponse: jest.fn(),
+          },
+        },
+        {
+          provide: ConfigService,
+          useValue: {
+            get: jest.fn().mockReturnValue(undefined),
           },
         },
         {

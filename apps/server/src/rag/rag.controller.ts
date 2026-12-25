@@ -8,9 +8,11 @@ import {
   Param,
   Post,
   UploadedFile,
+  UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { AdminAuthGuard } from '../common/admin-auth.guard';
 import { RateLimit } from '../common/rate-limit.guard';
 import { RagService } from './rag.service';
 import type {
@@ -41,6 +43,7 @@ export class RagController {
   }
 
   @Delete('documents/:id')
+  @UseGuards(AdminAuthGuard)
   async deleteDocument(
     @Param('id') id: string,
   ): Promise<{ deleted: boolean; id: string }> {
@@ -52,6 +55,7 @@ export class RagController {
   }
 
   @Post('ingest')
+  @UseGuards(AdminAuthGuard)
   @RateLimit(15, 60_000)
   async ingest(@Body() body: RagDocumentInput): Promise<RagDocument> {
     if (!body?.title?.trim() || !body?.content?.trim()) {
@@ -61,6 +65,7 @@ export class RagController {
   }
 
   @Post('upload')
+  @UseGuards(AdminAuthGuard)
   @RateLimit(10, 60_000)
   @UseInterceptors(
     FileInterceptor('file', {

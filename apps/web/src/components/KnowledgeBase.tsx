@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
 import { apiUrl } from '../utils/api';
+import { CustomSelect } from './CustomSelect';
+
+const KB_STRATEGY_OPTIONS: Array<{ value: RetrievalStrategy; label: string }> = [
+  { value: 'hybrid', label: 'Hybrid (Weighted)' },
+  { value: 'rrf', label: 'RRF (Rank Fusion)' },
+  { value: 'bm25', label: 'BM25' },
+  { value: 'vector', label: 'Vector' },
+];
 
 interface RagDoc {
   id: string;
@@ -39,6 +47,7 @@ export function KnowledgeBase({
   const [storageMode, setStorageMode] = useState<string>('');
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
@@ -146,6 +155,7 @@ export function KnowledgeBase({
       }
       if (focusedDocId === id) onClearFocus?.();
       if (expandedDocId === id) setExpandedDocId(null);
+      setSuccessMsg(`Deleted document "${id}".`);
       await fetchDocs();
       onCorpusChange?.();
     } catch (err) {
@@ -170,8 +180,10 @@ export function KnowledgeBase({
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message ?? `Ingest failed (${res.status})`);
       }
+      const created = await res.json();
       setTitle('');
       setContent('');
+      setSuccessMsg(`Indexed "${created.title}" (${created.chunkCount} chunks).`);
       await fetchDocs();
       onCorpusChange?.();
     } catch (err) {
@@ -246,6 +258,7 @@ export function KnowledgeBase({
         </div>
 
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
+        {successMsg && <div className="success-banner">{successMsg}</div>}
 
         <div className="doc-list">
           {docs.map((doc) => {
@@ -363,18 +376,15 @@ export function KnowledgeBase({
             placeholder="Enter retrieval test query…"
           />
           <div className="controls-inline">
-            <label>
-              Strategy
-              <select
+            <div className="select-inline-field">
+              <span>Strategy</span>
+              <CustomSelect
                 value={strategy}
-                onChange={(e) => setStrategy(e.target.value as RetrievalStrategy)}
-              >
-                <option value="hybrid">Hybrid (Weighted)</option>
-                <option value="rrf">RRF (Rank Fusion)</option>
-                <option value="bm25">BM25</option>
-                <option value="vector">Vector</option>
-              </select>
-            </label>
+                onChange={setStrategy}
+                options={KB_STRATEGY_OPTIONS}
+                ariaLabel="Score inspector retrieval strategy"
+              />
+            </div>
             <label>
               Top-K <strong className="mono">{topK}</strong>
               <input

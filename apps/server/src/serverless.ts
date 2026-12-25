@@ -1,9 +1,25 @@
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
-import express, { type Request, type Response } from 'express';
+import express, {
+  type NextFunction,
+  type Request,
+  type Response,
+} from 'express';
 import { AppModule } from './app.module';
 
 const server = express();
+server.disable('x-powered-by');
+server.use((_req: Request, res: Response, next: NextFunction) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Permissions-Policy',
+    'camera=(), microphone=(), geolocation=()',
+  );
+  next();
+});
+
 let initPromise: Promise<void> | null = null;
 
 async function ensureInitialized(): Promise<void> {
@@ -12,12 +28,17 @@ async function ensureInitialized(): Promise<void> {
       const app = await NestFactory.create(
         AppModule,
         new ExpressAdapter(server),
+        { logger: ['error', 'warn', 'log'] },
       );
+
+      const corsOrigin = process.env.CORS_ORIGIN
+        ? process.env.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
+        : false;
+
       app.enableCors({
-        origin: process.env.CORS_ORIGIN
-          ? process.env.CORS_ORIGIN.split(',')
-          : true,
+        origin: corsOrigin,
         methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
       });
       await app.init();
     })();

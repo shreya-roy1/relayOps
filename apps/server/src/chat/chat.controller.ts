@@ -9,10 +9,12 @@ import {
   Post,
   Req,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AgentService, type ConversationTurn } from '../agent/agent.service';
 import { checkInventoryAndLeadTimes } from '../agent/agent.tools';
+import { AdminAuthGuard } from '../common/admin-auth.guard';
 import { RateLimit } from '../common/rate-limit.guard';
 import { RagService } from '../rag/rag.service';
 import type { RetrievalStrategy } from '../rag/rag.types';
@@ -87,6 +89,7 @@ export class ChatController {
   }
 
   @Delete('threads/:id')
+  @UseGuards(AdminAuthGuard)
   async deleteThread(@Param('id') id: string) {
     if (!this.historyService) {
       throw new NotFoundException('Chat history not enabled');
@@ -105,9 +108,14 @@ export class ChatController {
     @Req() req: Request,
     @Res() res: Response,
   ): Promise<void> {
-    const prompt = (body?.prompt ?? '').trim();
+    const rawPrompt = typeof body?.prompt === 'string' ? body.prompt : '';
+    const prompt = rawPrompt.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim();
     if (!prompt) {
       res.status(400).json({ message: 'prompt is required' });
+      return;
+    }
+    if (prompt.length > 4000) {
+      res.status(400).json({ message: 'prompt must be 4000 characters or fewer' });
       return;
     }
 
