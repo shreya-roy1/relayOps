@@ -141,7 +141,12 @@ export function EvalLab() {
                 Export CSV
               </button>
             )}
-            <button className="btn-primary" onClick={runBenchmark} disabled={running}>
+            <button
+              className={`btn-primary ${running ? 'btn-loading' : ''}`}
+              onClick={runBenchmark}
+              disabled={running}
+              title={running ? 'Benchmark in progress' : 'Run evaluation across all 4 strategies'}
+            >
               {running ? 'Running Benchmark…' : 'Run Benchmark'}
             </button>
           </div>

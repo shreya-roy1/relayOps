@@ -29,6 +29,9 @@ async function bootstrap() {
   if (typeof expressApp?.disable === 'function') {
     expressApp.disable('x-powered-by');
   }
+  if (typeof expressApp?.set === 'function') {
+    expressApp.set('etag', 'weak');
+  }
   app.use(applySecurityHeaders);
 
   const corsOrigin = process.env.CORS_ORIGIN

@@ -9,6 +9,7 @@ import { AppModule } from './app.module';
 
 const server = express();
 server.disable('x-powered-by');
+server.set('etag', 'weak');
 server.use((_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');

@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
 import { apiUrl } from '../utils/api';
 import { CustomSelect } from './CustomSelect';
+import { HoldToConfirmButton } from './HoldToConfirmButton';
 
 const KB_STRATEGY_OPTIONS: Array<{ value: RetrievalStrategy; label: string }> = [
   { value: 'hybrid', label: 'Hybrid (Weighted)' },
@@ -45,12 +46,15 @@ export function KnowledgeBase({
   const [docs, setDocs] = useState<RagDoc[]>([]);
   const [embeddingMode, setEmbeddingMode] = useState<string>('');
   const [storageMode, setStorageMode] = useState<string>('');
-  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [loadingDocs, setLoadingDocs] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
+  const [docFilter, setDocFilter] = useState('');
+  const searchAbortRef = useRef<AbortController | null>(null);
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState('Procurement / Policy');
@@ -101,15 +105,29 @@ export function KnowledgeBase({
         setDocs(data.documents ?? []);
         setEmbeddingMode(data.embeddingMode ?? '');
         setStorageMode(data.storageMode ?? '');
+        setLoadingDocs(false);
       })
       .catch((err) => {
         if (cancelled) return;
         setErrorMsg(err instanceof Error ? err.message : 'Failed to load documents');
+        setLoadingDocs(false);
       });
     return () => {
       cancelled = true;
     };
   }, []);
+
+  // Warn before losing unsaved ingest draft
+  useEffect(() => {
+    const hasDraft = Boolean(title.trim() || content.trim());
+    if (!hasDraft) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [title, content]);
 
   const uploadSingleFile = async (file: File) => {
     if (uploadingFile) return;
@@ -211,7 +229,12 @@ export function KnowledgeBase({
 
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!query.trim() || searching) return;
+    if (!query.trim()) return;
+    // Cancel any previous in-flight search so stale responses never win
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+
     setSearching(true);
     setErrorMsg('');
     try {
@@ -219,6 +242,7 @@ export function KnowledgeBase({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ query, strategy, topK, alpha }),
+        signal: controller.signal,
       });
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
@@ -231,11 +255,23 @@ export function KnowledgeBase({
         embeddingMode: data.embeddingMode,
       });
     } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
       setErrorMsg(err instanceof Error ? err.message : 'Search failed');
     } finally {
-      setSearching(false);
+      if (searchAbortRef.current === controller) {
+        setSearching(false);
+        searchAbortRef.current = null;
+      }
     }
   };
+
+  const filteredDocs = docFilter.trim()
+    ? docs.filter((d) =>
+        `${d.title} ${d.id} ${d.category}`
+          .toLowerCase()
+          .includes(docFilter.trim().toLowerCase()),
+      )
+    : docs;
 
   return (
     <div className="panel-grid">
@@ -248,60 +284,87 @@ export function KnowledgeBase({
               <code>{embeddingMode || 'loading...'}</code>
             </p>
           </div>
-          <button
-            className="btn-secondary btn-compact"
-            onClick={fetchDocs}
-            disabled={loadingDocs}
-          >
-            {loadingDocs ? 'Refreshing…' : 'Refresh'}
-          </button>
+          <div className="doc-item-actions">
+            <div className={`search-expand ${filterOpen || docFilter ? 'expanded' : ''}`}>
+              <button
+                type="button"
+                className="search-expand-btn"
+                onClick={() => setFilterOpen((v) => !v)}
+                aria-label="Filter documents"
+                title="Filter documents"
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                </svg>
+              </button>
+              <input
+                type="text"
+                placeholder="Filter docs…"
+                value={docFilter}
+                onChange={(e) => setDocFilter(e.target.value)}
+                onBlur={() => {
+                  if (!docFilter) setFilterOpen(false);
+                }}
+              />
+            </div>
+            <button
+              className="btn-secondary btn-compact"
+              onClick={fetchDocs}
+              disabled={loadingDocs}
+            >
+              {loadingDocs ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
         </div>
 
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
         {successMsg && <div className="success-banner">{successMsg}</div>}
 
         <div className="doc-list">
-          {docs.map((doc) => {
-            const isExpanded = expandedDocId === doc.id || focusedDocId === doc.id;
-            return (
-              <div
-                key={doc.id}
-                className={`doc-item clickable ${focusedDocId === doc.id ? 'focused' : ''}`}
-                onClick={() => {
-                  if (focusedDocId === doc.id) {
-                    onClearFocus?.();
-                    setExpandedDocId(null);
-                  } else {
-                    setExpandedDocId(expandedDocId === doc.id ? null : doc.id);
-                  }
-                }}
-              >
-                <div className="doc-item-top">
-                  <span className="badge">{doc.category}</span>
-                  <div className="doc-item-actions">
-                    <span className="muted mono">{doc.chunkCount}c</span>
-                    <button
-                      type="button"
-                      className="btn-delete-mini"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void handleDelete(doc.id);
-                      }}
-                      disabled={deletingId === doc.id}
-                      title="Delete document"
-                    >
-                      {deletingId === doc.id ? '…' : '×'}
-                    </button>
-                  </div>
+          {loadingDocs && docs.length === 0
+            ? [0, 1, 2, 3].map((i) => (
+                <div key={`skel-${i}`} className="skeleton-card" aria-hidden="true">
+                  <div className="skeleton-line short" />
+                  <div className="skeleton-line med" />
+                  <div className="skeleton-line" />
                 </div>
-                <h3>{doc.title}</h3>
-                <code className="doc-id">{doc.id}</code>
-                <p className={`doc-preview ${isExpanded ? 'expanded' : ''}`}>
-                  {isExpanded ? doc.content : `${doc.content.slice(0, 150)}…`}
-                </p>
-              </div>
-            );
-          })}
+              ))
+            : filteredDocs.map((doc) => {
+                const isExpanded = expandedDocId === doc.id || focusedDocId === doc.id;
+                return (
+                  <div
+                    key={doc.id}
+                    className={`doc-item clickable ${focusedDocId === doc.id ? 'focused' : ''}`}
+                    onClick={() => {
+                      if (focusedDocId === doc.id) {
+                        onClearFocus?.();
+                        setExpandedDocId(null);
+                      } else {
+                        setExpandedDocId(expandedDocId === doc.id ? null : doc.id);
+                      }
+                    }}
+                  >
+                    <div className="doc-item-top">
+                      <span className="badge">{doc.category}</span>
+                      <div className="doc-item-actions">
+                        <span className="muted mono">{doc.chunkCount}c</span>
+                        <HoldToConfirmButton
+                          title="Hold to delete document"
+                          disabled={deletingId === doc.id}
+                          label={deletingId === doc.id ? '…' : '×'}
+                          onConfirm={() => void handleDelete(doc.id)}
+                        />
+                      </div>
+                    </div>
+                    <h3>{doc.title}</h3>
+                    <code className="doc-id">{doc.id}</code>
+                    <p className={`doc-preview ${isExpanded ? 'expanded' : ''}`}>
+                      {isExpanded ? doc.content : `${doc.content.slice(0, 150)}…`}
+                    </p>
+                  </div>
+                );
+              })}
         </div>
 
         <form className="ingest-form" onSubmit={handleIngest}>
@@ -328,7 +391,16 @@ export function KnowledgeBase({
             onChange={(e) => setContent(e.target.value)}
             required
           />
-          <button className="btn-primary" type="submit" disabled={ingesting}>
+          <button
+            className={`btn-primary ${ingesting ? 'btn-loading' : ''}`}
+            type="submit"
+            disabled={ingesting || !title.trim() || !content.trim()}
+            title={
+              !title.trim() || !content.trim()
+                ? 'Enter both a title and document content to index'
+                : 'Chunk and index document'
+            }
+          >
             {ingesting ? 'Chunking & Indexing…' : 'Ingest into Hybrid Index'}
           </button>
 

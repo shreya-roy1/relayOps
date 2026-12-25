@@ -2,8 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { CustomSelect } from './components/CustomSelect';
 import { ErpInventory } from './components/ErpInventory';
 import { EvalLab } from './components/EvalLab';
+import { HoldToConfirmButton } from './components/HoldToConfirmButton';
 import { KnowledgeBase } from './components/KnowledgeBase';
 import { MarkdownText } from './components/MarkdownText';
+import {
+  NotificationInbox,
+  type AppNotification,
+} from './components/NotificationInbox';
 import { useChat } from './hooks/useChat';
 import type { RetrievalStrategy } from './types/chat.types';
 import { apiUrl } from './utils/api';
@@ -70,6 +75,10 @@ function App() {
   const [focusedDocId, setFocusedDocId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false,
+  );
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const [statusInfo, setStatusInfo] = useState<{
     agentMode: string;
     embeddingMode: string;
@@ -102,6 +111,38 @@ function App() {
     stop,
     clearMessages,
   } = useChat();
+
+  const pushNotice = useCallback(
+    (message: string, tone: AppNotification['tone'] = 'info') => {
+      setNotifications((prev) => [
+        {
+          id: `n-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          message,
+          tone,
+          at: new Date().toLocaleTimeString(),
+        },
+        ...prev.slice(0, 19),
+      ]);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+      pushNotice('You are offline. Viewing cached UI until connection returns.', 'warning');
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      pushNotice('Connection restored.', 'success');
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [pushNotice]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -413,17 +454,13 @@ function App() {
                       {t.messageCount} msgs · {new Date(t.updatedAt).toLocaleDateString()}
                     </span>
                   </div>
-                  <button
-                    type="button"
-                    className="btn-delete-mini"
-                    onClick={(e) => {
-                      e.stopPropagation();
+                  <HoldToConfirmButton
+                    title="Hold to delete thread"
+                    onConfirm={() => {
                       void deleteThread(t.id);
+                      pushNotice(`Deleted thread "${t.title}".`, 'info');
                     }}
-                    title="Delete thread"
-                  >
-                    ×
-                  </button>
+                  />
                 </li>
               ))}
             </ul>
@@ -432,14 +469,20 @@ function App() {
 
         {/* Panel Footer */}
         <div className="panel-footer">
-          <button
-            type="button"
-            className="btn-secondary btn-compact"
-            style={{ width: '100%' }}
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-          >
-            {theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-          </button>
+          <div className="runtime-row" style={{ padding: '0.1rem 0.2rem' }}>
+            <span>{theme === 'dark' ? 'Dark mode' : 'Light mode'}</span>
+            <button
+              type="button"
+              className={`theme-squash-toggle ${theme}`}
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              role="switch"
+              aria-checked={theme === 'light'}
+              aria-label="Toggle light mode"
+              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            >
+              <span className="squash-knob" aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -487,6 +530,10 @@ function App() {
                 {statusInfo.agentMode}
               </span>
             )}
+            <NotificationInbox
+              items={notifications}
+              onClear={() => setNotifications([])}
+            />
             <button
               type="button"
               className="theme-toggle-btn"
@@ -507,6 +554,12 @@ function App() {
             </button>
           </div>
         </header>
+
+        {isOffline && (
+          <div className="offline-banner" role="status">
+            Offline mode — new queries and uploads will resume when you reconnect.
+          </div>
+        )}
 
         <main className="studio-main" key={isNotFound ? '404' : activeTab}>
           {isNotFound ? (

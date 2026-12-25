@@ -27,7 +27,7 @@ const STATUS_LABELS: Record<InventoryItem['status'], string> = {
 export function ErpInventory({ onAnalyzeSku }: ErpInventoryProps) {
   const [items, setItems] = useState<InventoryItem[]>([]);
   const [updatedAt, setUpdatedAt] = useState<string>('');
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
 
   const loadInventory = async () => {
@@ -57,10 +57,12 @@ export function ErpInventory({ onAnalyzeSku }: ErpInventoryProps) {
         if (cancelled) return;
         setItems(data.items ?? []);
         setUpdatedAt(data.updatedAt ?? '');
+        setLoading(false);
       })
       .catch((err) => {
         if (cancelled) return;
         setErrorMsg(err instanceof Error ? err.message : 'Failed to load inventory');
+        setLoading(false);
       });
     return () => {
       cancelled = true;
@@ -100,7 +102,16 @@ export function ErpInventory({ onAnalyzeSku }: ErpInventoryProps) {
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
 
         <div className="erp-grid">
-          {items.map((item) => {
+          {loading && items.length === 0
+            ? [0, 1, 2].map((i) => (
+                <div key={`erp-skel-${i}`} className="skeleton-card" aria-hidden="true">
+                  <div className="skeleton-line short" />
+                  <div className="skeleton-line med" />
+                  <div className="skeleton-line" />
+                  <div className="skeleton-line short" />
+                </div>
+              ))
+            : items.map((item) => {
             const gaugePct = Math.min(100, Math.max(4, (item.daysOfSupply / 40) * 100));
             const statusClass =
               item.status === 'CRITICAL_STOCKOUT_RISK'
