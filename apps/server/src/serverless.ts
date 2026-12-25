@@ -1,5 +1,6 @@
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
+import { randomUUID } from 'node:crypto';
 import express, {
   type NextFunction,
   type Request,
@@ -10,7 +11,13 @@ import { AppModule } from './app.module';
 const server = express();
 server.disable('x-powered-by');
 server.set('etag', 'weak');
-server.use((_req: Request, res: Response, next: NextFunction) => {
+server.use((req: Request, res: Response, next: NextFunction) => {
+  const existingId = req.headers['x-request-id'];
+  const requestId =
+    typeof existingId === 'string' && existingId.trim()
+      ? existingId.trim().slice(0, 64)
+      : randomUUID();
+  res.setHeader('x-request-id', requestId);
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');

@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CommandPalette, type CommandAction } from './components/CommandPalette';
 import { CustomSelect } from './components/CustomSelect';
-import { ErpInventory } from './components/ErpInventory';
-import { EvalLab } from './components/EvalLab';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { HoldToConfirmButton } from './components/HoldToConfirmButton';
-import { KnowledgeBase } from './components/KnowledgeBase';
 import { MarkdownText } from './components/MarkdownText';
 import {
   NotificationInbox,
@@ -14,6 +13,16 @@ import type { RetrievalStrategy } from './types/chat.types';
 import { apiUrl } from './utils/api';
 import { exportMarkdownReport } from './utils/export.utils';
 import './App.css';
+
+const ErpInventory = lazy(() =>
+  import('./components/ErpInventory').then((m) => ({ default: m.ErpInventory })),
+);
+const KnowledgeBase = lazy(() =>
+  import('./components/KnowledgeBase').then((m) => ({ default: m.KnowledgeBase })),
+);
+const EvalLab = lazy(() =>
+  import('./components/EvalLab').then((m) => ({ default: m.EvalLab })),
+);
 
 type Tab = 'chat' | 'erp' | 'kb' | 'eval';
 type Theme = 'dark' | 'light';
@@ -75,6 +84,8 @@ function App() {
   const [focusedDocId, setFocusedDocId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -112,6 +123,13 @@ function App() {
     clearMessages,
   } = useChat();
 
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === msg ? null : prev));
+    }, 2400);
+  }, []);
+
   const pushNotice = useCallback(
     (message: string, tone: AppNotification['tone'] = 'info') => {
       setNotifications((prev) => [
@@ -123,8 +141,9 @@ function App() {
         },
         ...prev.slice(0, 19),
       ]);
+      showToast(message);
     },
-    [],
+    [showToast],
   );
 
   useEffect(() => {
@@ -182,8 +201,7 @@ function App() {
 
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setActiveTab('chat');
-        window.setTimeout(() => chatInputRef.current?.focus(), 0);
+        setPaletteOpen((v) => !v);
       } else if (e.key === '/' && !isTyping) {
         e.preventDefault();
         setActiveTab('chat');
@@ -242,6 +260,70 @@ function App() {
   };
 
   const isEmptyChat = messages.length <= 1 && !isStreaming;
+
+  const commandActions = useMemo<CommandAction[]>(
+    () => [
+      {
+        id: 'go-chat',
+        group: 'Navigate',
+        label: 'Agent Chat',
+        onSelect: () => {
+          setIsNotFound(false);
+          setActiveTab('chat');
+        },
+      },
+      {
+        id: 'go-erp',
+        group: 'Navigate',
+        label: 'ERP Inventory',
+        onSelect: () => {
+          setIsNotFound(false);
+          setActiveTab('erp');
+        },
+      },
+      {
+        id: 'go-kb',
+        group: 'Navigate',
+        label: 'Knowledge Base',
+        onSelect: () => {
+          setIsNotFound(false);
+          setActiveTab('kb');
+        },
+      },
+      {
+        id: 'go-eval',
+        group: 'Navigate',
+        label: 'Eval Lab',
+        onSelect: () => {
+          setIsNotFound(false);
+          setActiveTab('eval');
+        },
+      },
+      {
+        id: 'new-chat',
+        group: 'Actions',
+        label: 'Start New Chat',
+        onSelect: () => {
+          clearMessages();
+          setActiveTab('chat');
+          window.setTimeout(() => chatInputRef.current?.focus(), 0);
+        },
+      },
+      {
+        id: 'toggle-theme',
+        group: 'Preferences',
+        label: `Switch to ${theme === 'dark' ? 'Light' : 'Dark'} Mode`,
+        onSelect: () => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark')),
+      },
+      {
+        id: 'toggle-sidebar',
+        group: 'Preferences',
+        label: sidebarOpen ? 'Hide Sidebar' : 'Show Sidebar',
+        onSelect: () => setSidebarOpen((v) => !v),
+      },
+    ],
+    [clearMessages, sidebarOpen, theme],
+  );
 
   return (
     <div className="app-frame">
@@ -466,24 +548,6 @@ function App() {
             </ul>
           )}
         </div>
-
-        {/* Panel Footer */}
-        <div className="panel-footer">
-          <div className="runtime-row" style={{ padding: '0.1rem 0.2rem' }}>
-            <span>{theme === 'dark' ? 'Dark mode' : 'Light mode'}</span>
-            <button
-              type="button"
-              className={`theme-squash-toggle ${theme}`}
-              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              role="switch"
-              aria-checked={theme === 'light'}
-              aria-label="Toggle light mode"
-              title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} mode`}
-            >
-              <span className="squash-knob" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
       </aside>
 
       {/* Main Content Area */}
@@ -502,18 +566,36 @@ function App() {
                 <line x1="9" y1="3" x2="9" y2="21" />
               </svg>
             </button>
-            <h1 className="topbar-title">
-              {activeTab === 'chat'
-                ? 'Agent Chat'
-                : activeTab === 'erp'
-                  ? 'ERP Inventory'
-                  : activeTab === 'kb'
-                    ? 'Knowledge Base'
-                    : 'Eval Lab'}
-            </h1>
+            <div className="breadcrumb-title">
+              <button
+                type="button"
+                className="breadcrumb-root"
+                onClick={() => selectTab('chat')}
+              >
+                RelayOps
+              </button>
+              <span className="breadcrumb-sep">/</span>
+              <h1 className="topbar-title">
+                {activeTab === 'chat'
+                  ? 'Agent Chat'
+                  : activeTab === 'erp'
+                    ? 'ERP Inventory'
+                    : activeTab === 'kb'
+                      ? 'Knowledge Base'
+                      : 'Eval Lab'}
+              </h1>
+            </div>
           </div>
 
           <div className="header-status">
+            <button
+              type="button"
+              className="btn-secondary btn-compact"
+              onClick={() => setPaletteOpen(true)}
+              title="Open command palette (⌘K)"
+            >
+              ⌘K
+            </button>
             {activeTab === 'chat' && threadId && (
               <button
                 type="button"
@@ -536,21 +618,14 @@ function App() {
             />
             <button
               type="button"
-              className="theme-toggle-btn"
+              className={`theme-squash-toggle ${theme}`}
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              role="switch"
+              aria-checked={theme === 'light'}
               title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
               aria-label="Toggle color theme"
             >
-              {theme === 'dark' ? (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <circle cx="12" cy="12" r="5" />
-                  <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
-                </svg>
-              ) : (
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-                </svg>
-              )}
+              <span className="squash-knob" aria-hidden="true" />
             </button>
           </div>
         </header>
@@ -788,16 +863,28 @@ function App() {
             </div>
           )}
 
-          {activeTab === 'erp' && <ErpInventory onAnalyzeSku={handleAnalyzeFromErp} />}
+          <ErrorBoundary resetKey={activeTab}>
+            <Suspense
+              fallback={
+                <div className="skeleton-card" aria-busy="true">
+                  <div className="skeleton-line short" />
+                  <div className="skeleton-line med" />
+                  <div className="skeleton-line" />
+                </div>
+              }
+            >
+              {activeTab === 'erp' && <ErpInventory onAnalyzeSku={handleAnalyzeFromErp} />}
 
-          {activeTab === 'kb' && (
-            <KnowledgeBase
-              focusedDocId={focusedDocId}
-              onClearFocus={() => setFocusedDocId(null)}
-              onCorpusChange={refreshStatus}
-            />
-          )}
-          {activeTab === 'eval' && <EvalLab />}
+              {activeTab === 'kb' && (
+                <KnowledgeBase
+                  focusedDocId={focusedDocId}
+                  onClearFocus={() => setFocusedDocId(null)}
+                  onCorpusChange={refreshStatus}
+                />
+              )}
+              {activeTab === 'eval' && <EvalLab />}
+            </Suspense>
+          </ErrorBoundary>
             </>
           )}
         </main>
@@ -807,6 +894,18 @@ function App() {
           <span className="muted">Grounded retrieval with citations · Keyboard: ⌘K or /</span>
         </footer>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={commandActions}
+      />
+
+      {toast && (
+        <div className="toast-floating" role="status" aria-live="polite">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

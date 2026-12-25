@@ -38,11 +38,36 @@ interface KnowledgeBaseProps {
   onCorpusChange?: () => void;
 }
 
+const DRAFT_STORAGE_KEY = 'relayops-kb-draft';
+
+function loadSavedDraft(): { title: string; category: string; content: string } {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return { title: '', category: 'Procurement / Policy', content: '' };
+    const parsed = JSON.parse(raw) as Partial<{
+      title: string;
+      category: string;
+      content: string;
+    }>;
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title : '',
+      category:
+        typeof parsed.category === 'string'
+          ? parsed.category
+          : 'Procurement / Policy',
+      content: typeof parsed.content === 'string' ? parsed.content : '',
+    };
+  } catch {
+    return { title: '', category: 'Procurement / Policy', content: '' };
+  }
+}
+
 export function KnowledgeBase({
   focusedDocId,
   onClearFocus,
   onCorpusChange,
 }: KnowledgeBaseProps) {
+  const [initialDraft] = useState(loadSavedDraft);
   const [docs, setDocs] = useState<RagDoc[]>([]);
   const [embeddingMode, setEmbeddingMode] = useState<string>('');
   const [storageMode, setStorageMode] = useState<string>('');
@@ -54,11 +79,12 @@ export function KnowledgeBase({
   const [isDragging, setIsDragging] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [docFilter, setDocFilter] = useState('');
+  const [debouncedFilter, setDebouncedFilter] = useState('');
   const searchAbortRef = useRef<AbortController | null>(null);
 
-  const [title, setTitle] = useState('');
-  const [category, setCategory] = useState('Procurement / Policy');
-  const [content, setContent] = useState('');
+  const [title, setTitle] = useState(initialDraft.title);
+  const [category, setCategory] = useState(initialDraft.category);
+  const [content, setContent] = useState(initialDraft.content);
   const [ingesting, setIngesting] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [uploadStatus, setUploadStatus] = useState('');
@@ -117,8 +143,21 @@ export function KnowledgeBase({
     };
   }, []);
 
-  // Warn before losing unsaved ingest draft
+  // Warn before losing unsaved ingest draft + autosave to localStorage
   useEffect(() => {
+    try {
+      if (title.trim() || content.trim()) {
+        localStorage.setItem(
+          DRAFT_STORAGE_KEY,
+          JSON.stringify({ title, category, content }),
+        );
+      } else {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota errors
+    }
+
     const hasDraft = Boolean(title.trim() || content.trim());
     if (!hasDraft) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -127,7 +166,15 @@ export function KnowledgeBase({
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [title, content]);
+  }, [title, category, content]);
+
+  // Debounce document filter input (180ms)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedFilter(docFilter);
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [docFilter]);
 
   const uploadSingleFile = async (file: File) => {
     if (uploadingFile) return;
@@ -201,6 +248,11 @@ export function KnowledgeBase({
       const created = await res.json();
       setTitle('');
       setContent('');
+      try {
+        localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       setSuccessMsg(`Indexed "${created.title}" (${created.chunkCount} chunks).`);
       await fetchDocs();
       onCorpusChange?.();
@@ -265,11 +317,11 @@ export function KnowledgeBase({
     }
   };
 
-  const filteredDocs = docFilter.trim()
+  const filteredDocs = debouncedFilter.trim()
     ? docs.filter((d) =>
         `${d.title} ${d.id} ${d.category}`
           .toLowerCase()
-          .includes(docFilter.trim().toLowerCase()),
+          .includes(debouncedFilter.trim().toLowerCase()),
       )
     : docs;
 
