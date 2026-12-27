@@ -30,6 +30,24 @@ function renderInline(text: string): ReactNode[] {
   return parts;
 }
 
+function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && t.endsWith('|') && t.includes('|');
+}
+
+function isSeparatorRow(line: string): boolean {
+  return /^\|?[\s:-]+\|[\s|:-]+\|?$/.test(line.trim());
+}
+
+function splitTableCells(line: string): string[] {
+  return line
+    .trim()
+    .replace(/^\|/, '')
+    .replace(/\|$/, '')
+    .split('|')
+    .map((c) => c.trim());
+}
+
 export function MarkdownText({ content }: { content: string }) {
   const lines = content.split('\n');
   const blocks: ReactNode[] = [];
@@ -48,12 +66,54 @@ export function MarkdownText({ content }: { content: string }) {
     listItems = [];
   };
 
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const rawLine = lines[i];
     const line = rawLine.trimEnd();
     const trimmed = line.trim();
 
     if (!trimmed) {
       flushList();
+      continue;
+    }
+
+    // Markdown pipe table
+    if (
+      isTableRow(trimmed) &&
+      i + 1 < lines.length &&
+      isSeparatorRow(lines[i + 1])
+    ) {
+      flushList();
+      const headers = splitTableCells(trimmed);
+      i += 2; // Skip separator row
+      const rows: string[][] = [];
+      while (i < lines.length && isTableRow(lines[i])) {
+        rows.push(splitTableCells(lines[i]));
+        i++;
+      }
+      i--; // Loop will increment
+
+      blocks.push(
+        <div key={blockKey++} className="table-wrap md-table-wrap">
+          <table className="eval-table md-table">
+            <thead>
+              <tr>
+                {headers.map((h, hi) => (
+                  <th key={hi}>{renderInline(h)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row, ri) => (
+                <tr key={ri}>
+                  {row.map((cell, ci) => (
+                    <td key={ci}>{renderInline(cell)}</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
       continue;
     }
 

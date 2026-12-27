@@ -2,13 +2,12 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { CommandPalette, type CommandAction } from './components/CommandPalette';
 import { CustomSelect } from './components/CustomSelect';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { HoldToConfirmButton } from './components/HoldToConfirmButton';
 import { MarkdownText } from './components/MarkdownText';
 import {
   NotificationInbox,
   type AppNotification,
 } from './components/NotificationInbox';
-import { useChat } from './hooks/useChat';
+import { useChat, type ThreadSummary } from './hooks/useChat';
 import type { RetrievalStrategy } from './types/chat.types';
 import { apiUrl } from './utils/api';
 import { exportMarkdownReport } from './utils/export.utils';
@@ -86,6 +85,12 @@ function App() {
   const [linkCopied, setLinkCopied] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [pendingThreadDelete, setPendingThreadDelete] = useState<{
+    thread: ThreadSummary;
+    secondsLeft: number;
+    timerId: number;
+    tickId: number;
+  } | null>(null);
   const [isOffline, setIsOffline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? !navigator.onLine : false,
   );
@@ -96,9 +101,26 @@ function App() {
     storageMode?: string;
     indexedDocuments: number;
   } | null>(null);
+  const [apiOnline, setApiOnline] = useState<boolean>(true);
+  const [editingThreadId, setEditingThreadId] = useState<string | null>(null);
+  const [editingThreadTitle, setEditingThreadTitle] = useState('');
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLInputElement | null>(null);
+  const mainRef = useRef<HTMLElement | null>(null);
+  const threadTimerRef = useRef<number | null>(null);
+  const threadTickRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (threadTimerRef.current !== null) {
+        window.clearTimeout(threadTimerRef.current);
+      }
+      if (threadTickRef.current !== null) {
+        window.clearInterval(threadTickRef.current);
+      }
+    };
+  }, []);
 
   const {
     input,
@@ -113,7 +135,10 @@ function App() {
     threadId,
     threads,
     loadThread,
+    renameThread,
     deleteThread,
+    removeThreadLocal,
+    restoreThreadLocal,
     isStreaming,
     streamingContent,
     liveTrace,
@@ -173,15 +198,46 @@ function App() {
   }, [theme]);
 
   const refreshStatus = useCallback(() => {
-    fetch(apiUrl('/chat/status'))
-      .then((r) => r.json())
-      .then((d) => setStatusInfo(d))
-      .catch(() => {});
+    fetch(apiUrl('/chat/status'), { cache: 'no-store' })
+      .then((r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
+      .then((d) => {
+        setStatusInfo(d);
+        setApiOnline(true);
+      })
+      .catch(() => {
+        setApiOnline(false);
+      });
   }, []);
 
   useEffect(() => {
     refreshStatus();
   }, [refreshStatus]);
+
+  // Auto-retry backend status every 5s when disconnected
+  useEffect(() => {
+    if (apiOnline) return;
+    const timer = window.setInterval(refreshStatus, 5000);
+    return () => window.clearInterval(timer);
+  }, [apiOnline, refreshStatus]);
+
+  // Reset scroll position when switching top-level views
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeTab]);
+
+  // Warn before refreshing or closing while the agent is streaming
+  useEffect(() => {
+    if (!isStreaming) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = 'The assistant is still generating a response. Are you sure you want to leave?';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isStreaming]);
 
   useEffect(() => {
     if (activeTab === 'chat' && (messages.length > 1 || isStreaming)) {
@@ -243,6 +299,7 @@ function App() {
   const handleCopy = (id: string, text: string) => {
     void navigator.clipboard?.writeText(text).then(() => {
       setCopiedId(id);
+      pushNotice('Copied response to clipboard.', 'info');
       window.setTimeout(() => {
         setCopiedId((prev) => (prev === id ? null : prev));
       }, 1600);
@@ -255,8 +312,61 @@ function App() {
     url.searchParams.set('thread', threadId);
     void navigator.clipboard?.writeText(url.toString()).then(() => {
       setLinkCopied(true);
+      pushNotice('Copied shareable thread link.', 'success');
       window.setTimeout(() => setLinkCopied(false), 1600);
     });
+  };
+
+  const scheduleThreadDelete = (thread: ThreadSummary) => {
+    if (pendingThreadDelete) {
+      if (threadTimerRef.current !== null) {
+        window.clearTimeout(threadTimerRef.current);
+        threadTimerRef.current = null;
+      }
+      if (threadTickRef.current !== null) {
+        window.clearInterval(threadTickRef.current);
+        threadTickRef.current = null;
+      }
+      void deleteThread(pendingThreadDelete.thread.id);
+    }
+    removeThreadLocal(thread.id);
+
+    const tickId = window.setInterval(() => {
+      setPendingThreadDelete((prev) =>
+        prev && prev.thread.id === thread.id
+          ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) }
+          : prev,
+      );
+    }, 1000);
+    threadTickRef.current = tickId;
+
+    const timerId = window.setTimeout(() => {
+      window.clearInterval(tickId);
+      threadTickRef.current = null;
+      threadTimerRef.current = null;
+      setPendingThreadDelete(null);
+      void deleteThread(thread.id);
+      pushNotice(`Deleted thread "${thread.title}".`, 'info');
+    }, 5000);
+    threadTimerRef.current = timerId;
+
+    setPendingThreadDelete({ thread, secondsLeft: 5, timerId, tickId });
+  };
+
+  const handleUndoThreadDelete = () => {
+    if (!pendingThreadDelete) return;
+    if (threadTimerRef.current !== null) {
+      window.clearTimeout(threadTimerRef.current);
+      threadTimerRef.current = null;
+    }
+    if (threadTickRef.current !== null) {
+      window.clearInterval(threadTickRef.current);
+      threadTickRef.current = null;
+    }
+    const restored = pendingThreadDelete.thread;
+    setPendingThreadDelete(null);
+    restoreThreadLocal(restored);
+    pushNotice(`Restored thread "${restored.title}".`, 'success');
   };
 
   const isEmptyChat = messages.length <= 1 && !isStreaming;
@@ -531,18 +641,61 @@ function App() {
                   }}
                 >
                   <div className="panel-history-text">
-                    <span className="history-title">{t.title}</span>
+                    {editingThreadId === t.id ? (
+                      <input
+                        type="text"
+                        className="rename-input"
+                        value={editingThreadTitle}
+                        autoFocus
+                        onClick={(e) => e.stopPropagation()}
+                        onChange={(e) => setEditingThreadTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void renameThread(t.id, editingThreadTitle).then((ok) => {
+                              if (ok) pushNotice('Renamed thread.', 'success');
+                            });
+                            setEditingThreadId(null);
+                          } else if (e.key === 'Escape') {
+                            setEditingThreadId(null);
+                          }
+                        }}
+                        onBlur={() => setEditingThreadId(null)}
+                      />
+                    ) : (
+                      <span className="history-title">{t.title}</span>
+                    )}
                     <span className="history-meta mono">
                       {t.messageCount} msgs · {new Date(t.updatedAt).toLocaleDateString()}
                     </span>
                   </div>
-                  <HoldToConfirmButton
-                    title="Hold to delete thread"
-                    onConfirm={() => {
-                      void deleteThread(t.id);
-                      pushNotice(`Deleted thread "${t.title}".`, 'info');
-                    }}
-                  />
+                  <div className="history-actions">
+                    <button
+                      type="button"
+                      className="btn-delete-mini"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setEditingThreadId(t.id);
+                        setEditingThreadTitle(t.title);
+                      }}
+                      title="Rename thread"
+                      aria-label="Rename thread"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-delete-mini"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        scheduleThreadDelete(t);
+                      }}
+                      title="Delete thread (5s undo)"
+                      aria-label="Delete thread"
+                    >
+                      ×
+                    </button>
+                  </div>
                 </li>
               ))}
             </ul>
@@ -606,11 +759,21 @@ function App() {
                 {linkCopied ? '✓ Link Copied' : 'Share Link'}
               </button>
             )}
-            {statusInfo && (
-              <span className="status-pill" title="Active orchestration mode">
-                <span className="live-dot" />
-                {statusInfo.agentMode}
+            {!apiOnline ? (
+              <span
+                className="status-pill offline"
+                title="Retrying connection every 5 seconds"
+              >
+                <span className="live-dot offline" />
+                API Offline · Reconnecting…
               </span>
+            ) : (
+              statusInfo && (
+                <span className="status-pill" title="Active orchestration mode">
+                  <span className="live-dot" />
+                  {statusInfo.agentMode}
+                </span>
+              )
             )}
             <NotificationInbox
               items={notifications}
@@ -618,14 +781,21 @@ function App() {
             />
             <button
               type="button"
-              className={`theme-squash-toggle ${theme}`}
+              className="theme-toggle-btn"
               onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-              role="switch"
-              aria-checked={theme === 'light'}
               title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
-              aria-label="Toggle color theme"
+              aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`}
             >
-              <span className="squash-knob" aria-hidden="true" />
+              {theme === 'dark' ? (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="5" />
+                  <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" />
+                </svg>
+              ) : (
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              )}
             </button>
           </div>
         </header>
@@ -636,7 +806,7 @@ function App() {
           </div>
         )}
 
-        <main className="studio-main" key={isNotFound ? '404' : activeTab}>
+        <main ref={mainRef} className="studio-main" key={isNotFound ? '404' : activeTab}>
           {isNotFound ? (
             <div className="card not-found-card">
               <span className="doc-id">404</span>
@@ -697,12 +867,53 @@ function App() {
                                 {msg.metadata.totalLatencyMs} ms
                               </span>
                             )}
-                            {msg.role === 'assistant' && (
+                            {msg.role === 'user' && (
+                              <button
+                                type="button"
+                                className="icon-btn-subtle"
+                                onClick={() => {
+                                  setInput(msg.content);
+                                  chatInputRef.current?.focus();
+                                }}
+                                title="Edit and re-send prompt"
+                              >
+                                Edit
+                              </button>
+                            )}
+                            {msg.role === 'assistant' && msg.id.startsWith('err-') ? (
+                              <button
+                                type="button"
+                                className="icon-btn-subtle"
+                                onClick={() => {
+                                  const prevUser = messages[idx];
+                                  if (prevUser?.role === 'user') {
+                                    void send(prevUser.content);
+                                  }
+                                }}
+                                title="Retry last prompt"
+                              >
+                                Retry
+                              </button>
+                            ) : msg.role === 'assistant' ? (
                               <>
                                 <button
                                   type="button"
                                   className="icon-btn-subtle"
-                                  onClick={() =>
+                                  onClick={() => {
+                                    const prevUser = messages[idx];
+                                    if (prevUser?.role === 'user') {
+                                      void send(prevUser.content);
+                                    }
+                                  }}
+                                  disabled={isStreaming}
+                                  title={`Regenerate with ${strategy.toUpperCase()} retrieval`}
+                                >
+                                  Regenerate
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-btn-subtle"
+                                  onClick={() => {
                                     exportMarkdownReport({
                                       title:
                                         messages[idx]?.role === 'user'
@@ -711,8 +922,9 @@ function App() {
                                       content: msg.content,
                                       citations: msg.citations,
                                       metadata: msg.metadata,
-                                    })
-                                  }
+                                    });
+                                    pushNotice('Exported analysis as Markdown.', 'success');
+                                  }}
                                   title="Export as Markdown report"
                                 >
                                   Export .md
@@ -726,7 +938,7 @@ function App() {
                                   {copiedId === msg.id ? '✓ Copied' : 'Copy'}
                                 </button>
                               </>
-                            )}
+                            ) : null}
                           </div>
                         </div>
 
@@ -873,16 +1085,22 @@ function App() {
                 </div>
               }
             >
-              {activeTab === 'erp' && <ErpInventory onAnalyzeSku={handleAnalyzeFromErp} />}
+              {activeTab === 'erp' && (
+                <ErpInventory
+                  onAnalyzeSku={handleAnalyzeFromErp}
+                  onNotify={pushNotice}
+                />
+              )}
 
               {activeTab === 'kb' && (
                 <KnowledgeBase
                   focusedDocId={focusedDocId}
                   onClearFocus={() => setFocusedDocId(null)}
                   onCorpusChange={refreshStatus}
+                  onNotify={pushNotice}
                 />
               )}
-              {activeTab === 'eval' && <EvalLab />}
+              {activeTab === 'eval' && <EvalLab onNotify={pushNotice} />}
             </Suspense>
           </ErrorBoundary>
             </>
@@ -901,7 +1119,23 @@ function App() {
         actions={commandActions}
       />
 
-      {toast && (
+      {pendingThreadDelete && (
+        <div className="toast-floating toast-undo" role="status" aria-live="polite">
+          <span>
+            Removing <strong>{pendingThreadDelete.thread.title}</strong> in{' '}
+            <strong className="mono">{pendingThreadDelete.secondsLeft}s</strong>…
+          </span>
+          <button
+            type="button"
+            className="btn-secondary btn-compact"
+            onClick={handleUndoThreadDelete}
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
+      {toast && !pendingThreadDelete && (
         <div className="toast-floating" role="status" aria-live="polite">
           {toast}
         </div>

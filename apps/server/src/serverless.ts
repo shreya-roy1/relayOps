@@ -45,7 +45,7 @@ async function ensureInitialized(): Promise<void> {
 
       app.enableCors({
         origin: corsOrigin,
-        methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+        methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
         allowedHeaders: ['Content-Type', 'Authorization', 'x-api-key'],
       });
       await app.init();

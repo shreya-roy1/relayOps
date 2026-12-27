@@ -40,7 +40,11 @@ interface BenchmarkResponse {
   results: StrategyResult[];
 }
 
-export function EvalLab() {
+interface EvalLabProps {
+  onNotify?: (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
+}
+
+export function EvalLab({ onNotify }: EvalLabProps) {
   const [dataset, setDataset] = useState<EvalCase[]>([]);
   const [history, setHistory] = useState<BenchmarkResponse[]>([]);
   const [topK, setTopK] = useState(3);
@@ -78,9 +82,20 @@ export function EvalLab() {
       }
       const data = await res.json();
       setBenchmark(data);
+      const best = [...(data.results ?? [])].sort(
+        (a: StrategyResult, b: StrategyResult) => b.mrr - a.mrr,
+      )[0];
+      onNotify?.(
+        best
+          ? `Benchmark complete — best MRR: ${best.strategy.toUpperCase()} (${best.mrr.toFixed(3)}).`
+          : 'Benchmark complete.',
+        'success',
+      );
       loadHistory();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Benchmark failed');
+      const msg = err instanceof Error ? err.message : 'Benchmark failed';
+      setErrorMsg(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setRunning(false);
     }

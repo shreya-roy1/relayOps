@@ -19,6 +19,45 @@ export interface ChatThread {
 
 const MAX_IN_MEMORY_THREADS = 50;
 
+function formatThreadTitle(raw: string): string {
+  const clean = raw.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'General · Procurement Query';
+
+  const sku = clean.match(/(SNS-TEMP-400|VALVE-IND-22|PKG-COLD-08)/i)?.[1]?.toUpperCase();
+  const lower = clean.toLowerCase();
+
+  let prefix = 'Ops';
+  if (/rfq|landed cost|quote|vendor|supplier|tariff/.test(lower)) {
+    prefix = 'RFQ';
+  } else if (/cold[- ]?chain|excursion|°c|temperature|capa|carrier/.test(lower)) {
+    prefix = 'Cold Chain';
+  } else if (/freight|air|otif|sla|safety stock/.test(lower)) {
+    prefix = 'Freight';
+  } else if (/invoice|3[- ]?way|grn|tolerance|discrepancy/.test(lower)) {
+    prefix = 'AP';
+  } else if (/inventory|stock|stockout|days of supply|reorder/.test(lower)) {
+    prefix = 'ERP';
+  }
+
+  if (sku) {
+    const rest =
+      prefix === 'RFQ'
+        ? 'Landed Cost & Quote'
+        : prefix === 'Cold Chain'
+          ? 'Excursion Review'
+          : prefix === 'AP'
+            ? '3-Way Match Check'
+            : prefix === 'ERP'
+              ? 'Stockout Analysis'
+              : 'Status Check';
+    return `${prefix} · ${sku} ${rest}`;
+  }
+
+  const words = clean.replace(/[?.!,;:]+$/g, '').split(' ').slice(0, 6).join(' ');
+  const summary = words.length > 42 ? `${words.slice(0, 42).trimEnd()}…` : words;
+  return `${prefix} · ${summary}`;
+}
+
 @Injectable()
 export class ChatHistoryService {
   private readonly threads = new Map<string, ChatThread>();
@@ -105,8 +144,10 @@ export class ChatHistoryService {
 
     const id =
       input.id?.trim() || `thr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    const firstUserMsg = messages.find((m) => m.role === 'user')?.content ?? 'Untitled thread';
-    const title = (input.title?.trim() || firstUserMsg).slice(0, 72);
+    const firstUserMsg = messages.find((m) => m.role === 'user')?.content ?? '';
+    const title = input.title?.trim()
+      ? input.title.trim().slice(0, 72)
+      : formatThreadTitle(firstUserMsg);
     const updatedAt = new Date().toISOString();
 
     if (this.db.isEnabled()) {
@@ -130,6 +171,29 @@ export class ChatHistoryService {
     }
 
     return { id, title, messages, updatedAt };
+  }
+
+  async renameThread(id: string, title: string): Promise<ChatThread | null> {
+    const cleanId = id.trim();
+    const cleanTitle = title.replace(/\s+/g, ' ').trim().slice(0, 72);
+    if (!cleanId || !cleanTitle) {
+      throw new BadRequestException('id and title are required');
+    }
+
+    const existing = await this.getThread(cleanId);
+    if (!existing) return null;
+
+    const updatedAt = new Date().toISOString();
+    if (this.db.isEnabled()) {
+      await this.db.query(
+        'UPDATE chat_threads SET title = $1, updated_at = $2 WHERE id = $3',
+        [cleanTitle, updatedAt, cleanId],
+      );
+    } else {
+      this.threads.set(cleanId, { ...existing, title: cleanTitle, updatedAt });
+    }
+
+    return { ...existing, title: cleanTitle, updatedAt };
   }
 
   async deleteThread(id: string): Promise<{ deleted: boolean; id: string }> {

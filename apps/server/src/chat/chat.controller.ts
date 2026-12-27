@@ -6,14 +6,19 @@ import {
   NotFoundException,
   Optional,
   Param,
+  Patch,
   Post,
+  Query,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AgentService, type ConversationTurn } from '../agent/agent.service';
-import { checkInventoryAndLeadTimes } from '../agent/agent.tools';
+import {
+  calculateRfqLandedCost,
+  checkInventoryAndLeadTimes,
+} from '../agent/agent.tools';
 import { AdminAuthGuard } from '../common/admin-auth.guard';
 import { RateLimit } from '../common/rate-limit.guard';
 import { RagService } from '../rag/rag.service';
@@ -59,6 +64,20 @@ export class ChatController {
     };
   }
 
+  @Get('rfq')
+  getRfqCalculation(
+    @Query('sku') sku?: string,
+    @Query('quantity') quantity?: string,
+    @Query('freightMode') freightMode?: string,
+  ) {
+    const qty = Number(quantity);
+    return calculateRfqLandedCost({
+      sku: sku || 'SNS-TEMP-400',
+      quantity: Number.isFinite(qty) && qty > 0 ? Math.min(10000, qty) : 500,
+      freightMode: freightMode === 'air' ? 'air' : 'ocean',
+    });
+  }
+
   @Get('threads')
   async listThreads() {
     if (!this.historyService) return { threads: [] };
@@ -86,6 +105,24 @@ export class ChatController {
       throw new NotFoundException('Chat history not enabled');
     }
     return this.historyService.saveThread(body);
+  }
+
+  @Patch('threads/:id')
+  async renameThread(
+    @Param('id') id: string,
+    @Body() body: { title?: string },
+  ) {
+    if (!this.historyService) {
+      throw new NotFoundException('Chat history not enabled');
+    }
+    const updated = await this.historyService.renameThread(
+      id,
+      body?.title ?? '',
+    );
+    if (!updated) {
+      throw new NotFoundException(`Thread "${id}" not found`);
+    }
+    return updated;
   }
 
   @Delete('threads/:id')

@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { RetrievalStrategy } from '../types/chat.types';
 import { apiUrl } from '../utils/api';
 import { CustomSelect } from './CustomSelect';
-import { HoldToConfirmButton } from './HoldToConfirmButton';
 
 const KB_STRATEGY_OPTIONS: Array<{ value: RetrievalStrategy; label: string }> = [
   { value: 'hybrid', label: 'Hybrid (Weighted)' },
@@ -10,6 +9,14 @@ const KB_STRATEGY_OPTIONS: Array<{ value: RetrievalStrategy; label: string }> = 
   { value: 'bm25', label: 'BM25' },
   { value: 'vector', label: 'Vector' },
 ];
+
+// Core seeded SOPs cannot be deleted so grounding & benchmarks always stay intact
+const PROTECTED_DOC_IDS = new Set([
+  'rfq-vendor-comparison-q4',
+  'freight-and-sla-policy',
+  'invoice-discrepancy-sop',
+  'cold-chain-risk-playbook',
+]);
 
 interface RagDoc {
   id: string;
@@ -32,10 +39,18 @@ interface SearchHit {
   vectorScore: number;
 }
 
+interface PendingDelete {
+  doc: RagDoc;
+  secondsLeft: number;
+  timerId: number;
+  tickId: number;
+}
+
 interface KnowledgeBaseProps {
   focusedDocId?: string | null;
   onClearFocus?: () => void;
   onCorpusChange?: () => void;
+  onNotify?: (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
 }
 
 const DRAFT_STORAGE_KEY = 'relayops-kb-draft';
@@ -66,6 +81,7 @@ export function KnowledgeBase({
   focusedDocId,
   onClearFocus,
   onCorpusChange,
+  onNotify,
 }: KnowledgeBaseProps) {
   const [initialDraft] = useState(loadSavedDraft);
   const [docs, setDocs] = useState<RagDoc[]>([]);
@@ -74,17 +90,21 @@ export function KnowledgeBase({
   const [loadingDocs, setLoadingDocs] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [expandedDocId, setExpandedDocId] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [filterOpen, setFilterOpen] = useState(false);
   const [docFilter, setDocFilter] = useState('');
   const [debouncedFilter, setDebouncedFilter] = useState('');
+  const filterInputRef = useRef<HTMLInputElement | null>(null);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const deleteTimerRef = useRef<number | null>(null);
+  const deleteTickRef = useRef<number | null>(null);
 
   const [title, setTitle] = useState(initialDraft.title);
   const [category, setCategory] = useState(initialDraft.category);
   const [content, setContent] = useState(initialDraft.content);
+  const [draftDirty, setDraftDirty] = useState(false);
   const [ingesting, setIngesting] = useState(false);
   const [uploadingFile, setUploadingFile] = useState(false);
   const [uploadStatus, setUploadStatus] = useState('');
@@ -100,20 +120,29 @@ export function KnowledgeBase({
   } | null>(null);
   const [searching, setSearching] = useState(false);
 
-  const fetchDocs = async () => {
+  const fetchDocs = async (announce = false) => {
     setLoadingDocs(true);
     setErrorMsg('');
     try {
-      const res = await fetch(apiUrl('/rag/documents'));
+      const res = await fetch(apiUrl('/rag/documents'), { cache: 'no-store' });
       if (!res.ok) {
         throw new Error(`Failed to load documents (${res.status})`);
       }
       const data = await res.json();
-      setDocs(data.documents ?? []);
+      const loaded = (data.documents ?? []) as RagDoc[];
+      setDocs(loaded);
       setEmbeddingMode(data.embeddingMode ?? '');
       setStorageMode(data.storageMode ?? '');
+      onCorpusChange?.();
+      if (announce) {
+        const msg = `Synced ${loaded.length} document${loaded.length === 1 ? '' : 's'}.`;
+        setSuccessMsg(msg);
+        onNotify?.(msg, 'info');
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to load documents');
+      const msg = err instanceof Error ? err.message : 'Failed to load documents';
+      setErrorMsg(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setLoadingDocs(false);
     }
@@ -121,7 +150,7 @@ export function KnowledgeBase({
 
   useEffect(() => {
     let cancelled = false;
-    fetch(apiUrl('/rag/documents'))
+    fetch(apiUrl('/rag/documents'), { cache: 'no-store' })
       .then((res) => {
         if (!res.ok) throw new Error(`Failed to load documents (${res.status})`);
         return res.json();
@@ -143,7 +172,19 @@ export function KnowledgeBase({
     };
   }, []);
 
-  // Warn before losing unsaved ingest draft + autosave to localStorage
+  // Cleanup any pending timers ONLY on unmount (refs avoid clearing on tick)
+  useEffect(() => {
+    return () => {
+      if (deleteTimerRef.current !== null) {
+        window.clearTimeout(deleteTimerRef.current);
+      }
+      if (deleteTickRef.current !== null) {
+        window.clearInterval(deleteTickRef.current);
+      }
+    };
+  }, []);
+
+  // Autosave draft to localStorage; only warn on refresh when actively edited this session
   useEffect(() => {
     try {
       if (title.trim() || content.trim()) {
@@ -158,23 +199,111 @@ export function KnowledgeBase({
       // Ignore storage quota errors
     }
 
-    const hasDraft = Boolean(title.trim() || content.trim());
-    if (!hasDraft) return;
+    if (!draftDirty || (!title.trim() && !content.trim())) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = '';
     };
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, [title, category, content]);
+  }, [title, category, content, draftDirty]);
 
-  // Debounce document filter input (180ms)
+  // Debounce document filter input (150ms)
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedFilter(docFilter);
-    }, 180);
+    }, 150);
     return () => window.clearTimeout(timer);
   }, [docFilter]);
+
+  const commitDelete = async (doc: RagDoc) => {
+    try {
+      const res = await fetch(apiUrl(`/rag/documents/${encodeURIComponent(doc.id)}`), {
+        method: 'DELETE',
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.message ?? `Delete failed (${res.status})`);
+      }
+      const msg = `Deleted "${doc.title}".`;
+      setSuccessMsg(msg);
+      onNotify?.(msg, 'info');
+      onCorpusChange?.();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete document';
+      setErrorMsg(msg);
+      onNotify?.(msg, 'error');
+      // Restore document on failure
+      setDocs((prev) => (prev.some((d) => d.id === doc.id) ? prev : [doc, ...prev]));
+    }
+  };
+
+  const scheduleDelete = (doc: RagDoc) => {
+    if (PROTECTED_DOC_IDS.has(doc.id)) return;
+
+    // If another delete is already pending, finalize it immediately
+    if (pendingDelete) {
+      if (deleteTimerRef.current !== null) {
+        window.clearTimeout(deleteTimerRef.current);
+        deleteTimerRef.current = null;
+      }
+      if (deleteTickRef.current !== null) {
+        window.clearInterval(deleteTickRef.current);
+        deleteTickRef.current = null;
+      }
+      void commitDelete(pendingDelete.doc);
+    }
+
+    setErrorMsg('');
+    setSuccessMsg('');
+    if (focusedDocId === doc.id) onClearFocus?.();
+    if (expandedDocId === doc.id) setExpandedDocId(null);
+
+    // Optimistically hide from list for 5s undo window
+    setDocs((prev) => prev.filter((d) => d.id !== doc.id));
+
+    const tickId = window.setInterval(() => {
+      setPendingDelete((prev) =>
+        prev && prev.doc.id === doc.id
+          ? { ...prev, secondsLeft: Math.max(0, prev.secondsLeft - 1) }
+          : prev,
+      );
+    }, 1000);
+    deleteTickRef.current = tickId;
+
+    const timerId = window.setTimeout(() => {
+      window.clearInterval(tickId);
+      deleteTickRef.current = null;
+      deleteTimerRef.current = null;
+      setPendingDelete(null);
+      void commitDelete(doc);
+    }, 5000);
+    deleteTimerRef.current = timerId;
+
+    setPendingDelete({ doc, secondsLeft: 5, timerId, tickId });
+  };
+
+  const handleUndoDelete = () => {
+    if (!pendingDelete) return;
+    if (deleteTimerRef.current !== null) {
+      window.clearTimeout(deleteTimerRef.current);
+      deleteTimerRef.current = null;
+    }
+    if (deleteTickRef.current !== null) {
+      window.clearInterval(deleteTickRef.current);
+      deleteTickRef.current = null;
+    }
+    const restored = pendingDelete.doc;
+    setPendingDelete(null);
+    setDocs((prev) =>
+      [restored, ...prev.filter((d) => d.id !== restored.id)].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      ),
+    );
+    const msg = `Restored "${restored.title}".`;
+    setSuccessMsg(msg);
+    onNotify?.(msg, 'success');
+  };
 
   const uploadSingleFile = async (file: File) => {
     if (uploadingFile) return;
@@ -194,39 +323,18 @@ export function KnowledgeBase({
         throw new Error(err.message ?? `Upload failed (${res.status})`);
       }
       const created = await res.json();
-      setUploadStatus(`Indexed "${created.title}" (${created.chunkCount} chunks)`);
+      const msg = `Indexed "${created.title}" (${created.chunkCount} chunks).`;
+      setUploadStatus(msg);
+      setSuccessMsg(msg);
+      onNotify?.(msg, 'success');
       await fetchDocs();
-      onCorpusChange?.();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Upload failed';
       setUploadStatus(msg);
       setErrorMsg(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setUploadingFile(false);
-    }
-  };
-
-  const handleDelete = async (id: string) => {
-    if (deletingId) return;
-    setDeletingId(id);
-    setErrorMsg('');
-    try {
-      const res = await fetch(apiUrl(`/rag/documents/${encodeURIComponent(id)}`), {
-        method: 'DELETE',
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => ({}));
-        throw new Error(err.message ?? `Delete failed (${res.status})`);
-      }
-      if (focusedDocId === id) onClearFocus?.();
-      if (expandedDocId === id) setExpandedDocId(null);
-      setSuccessMsg(`Deleted document "${id}".`);
-      await fetchDocs();
-      onCorpusChange?.();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to delete document');
-    } finally {
-      setDeletingId(null);
     }
   };
 
@@ -248,16 +356,20 @@ export function KnowledgeBase({
       const created = await res.json();
       setTitle('');
       setContent('');
+      setDraftDirty(false);
       try {
         localStorage.removeItem(DRAFT_STORAGE_KEY);
       } catch {
         // Ignore storage errors
       }
-      setSuccessMsg(`Indexed "${created.title}" (${created.chunkCount} chunks).`);
+      const msg = `Indexed "${created.title}" (${created.chunkCount} chunks).`;
+      setSuccessMsg(msg);
+      onNotify?.(msg, 'success');
       await fetchDocs();
-      onCorpusChange?.();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to ingest document');
+      const msg = err instanceof Error ? err.message : 'Failed to ingest document';
+      setErrorMsg(msg);
+      onNotify?.(msg, 'error');
     } finally {
       setIngesting(false);
     }
@@ -282,7 +394,6 @@ export function KnowledgeBase({
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!query.trim()) return;
-    // Cancel any previous in-flight search so stale responses never win
     searchAbortRef.current?.abort();
     const controller = new AbortController();
     searchAbortRef.current = controller;
@@ -306,9 +417,15 @@ export function KnowledgeBase({
         latencyMs: data.latencyMs,
         embeddingMode: data.embeddingMode,
       });
+      onNotify?.(
+        `Score Inspector: ${(data.hits ?? []).length} hit(s) in ${data.latencyMs} ms.`,
+        'info',
+      );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
-      setErrorMsg(err instanceof Error ? err.message : 'Search failed');
+      const msg = err instanceof Error ? err.message : 'Search failed';
+      setErrorMsg(msg);
+      onNotify?.(msg, 'error');
     } finally {
       if (searchAbortRef.current === controller) {
         setSearching(false);
@@ -319,7 +436,7 @@ export function KnowledgeBase({
 
   const filteredDocs = debouncedFilter.trim()
     ? docs.filter((d) =>
-        `${d.title} ${d.id} ${d.category}`
+        `${d.title} ${d.id} ${d.category} ${d.content}`
           .toLowerCase()
           .includes(debouncedFilter.trim().toLowerCase()),
       )
@@ -341,9 +458,12 @@ export function KnowledgeBase({
               <button
                 type="button"
                 className="search-expand-btn"
-                onClick={() => setFilterOpen((v) => !v)}
+                onClick={() => {
+                  setFilterOpen(true);
+                  window.setTimeout(() => filterInputRef.current?.focus(), 40);
+                }}
                 aria-label="Filter documents"
-                title="Filter documents"
+                title="Search documents"
               >
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
                   <circle cx="11" cy="11" r="8" />
@@ -351,96 +471,178 @@ export function KnowledgeBase({
                 </svg>
               </button>
               <input
+                ref={filterInputRef}
                 type="text"
-                placeholder="Filter docs…"
+                placeholder="Search docs…"
                 value={docFilter}
                 onChange={(e) => setDocFilter(e.target.value)}
                 onBlur={() => {
-                  if (!docFilter) setFilterOpen(false);
+                  if (!docFilter.trim()) setFilterOpen(false);
                 }}
               />
+              {docFilter && (
+                <button
+                  type="button"
+                  className="search-expand-btn"
+                  aria-label="Clear search"
+                  title="Clear search"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setDocFilter('');
+                    setDebouncedFilter('');
+                    filterInputRef.current?.focus();
+                  }}
+                >
+                  ×
+                </button>
+              )}
             </div>
             <button
-              className="btn-secondary btn-compact"
-              onClick={fetchDocs}
+              type="button"
+              className={`btn-secondary btn-compact ${loadingDocs ? 'btn-loading' : ''}`}
+              onClick={() => void fetchDocs(true)}
               disabled={loadingDocs}
             >
-              {loadingDocs ? 'Refreshing…' : 'Refresh'}
+              {loadingDocs ? 'Syncing…' : 'Refresh'}
             </button>
           </div>
         </div>
 
         {errorMsg && <div className="error-banner">{errorMsg}</div>}
-        {successMsg && <div className="success-banner">{successMsg}</div>}
+        {successMsg && !pendingDelete && <div className="success-banner">{successMsg}</div>}
+
+        {pendingDelete && (
+          <div className="undo-banner" role="status">
+            <span>
+              Removing <strong>{pendingDelete.doc.title}</strong> in{' '}
+              <strong className="mono">{pendingDelete.secondsLeft}s</strong>…
+            </span>
+            <button
+              type="button"
+              className="btn-secondary btn-compact"
+              onClick={handleUndoDelete}
+            >
+              Undo
+            </button>
+          </div>
+        )}
 
         <div className="doc-list">
-          {loadingDocs && docs.length === 0
-            ? [0, 1, 2, 3].map((i) => (
-                <div key={`skel-${i}`} className="skeleton-card" aria-hidden="true">
-                  <div className="skeleton-line short" />
-                  <div className="skeleton-line med" />
-                  <div className="skeleton-line" />
-                </div>
-              ))
-            : filteredDocs.map((doc) => {
-                const isExpanded = expandedDocId === doc.id || focusedDocId === doc.id;
-                return (
-                  <div
-                    key={doc.id}
-                    className={`doc-item clickable ${focusedDocId === doc.id ? 'focused' : ''}`}
-                    onClick={() => {
-                      if (focusedDocId === doc.id) {
-                        onClearFocus?.();
-                        setExpandedDocId(null);
-                      } else {
-                        setExpandedDocId(expandedDocId === doc.id ? null : doc.id);
-                      }
-                    }}
-                  >
-                    <div className="doc-item-top">
-                      <span className="badge">{doc.category}</span>
-                      <div className="doc-item-actions">
-                        <span className="muted mono">{doc.chunkCount}c</span>
-                        <HoldToConfirmButton
-                          title="Hold to delete document"
-                          disabled={deletingId === doc.id}
-                          label={deletingId === doc.id ? '…' : '×'}
-                          onConfirm={() => void handleDelete(doc.id)}
-                        />
-                      </div>
+          {loadingDocs && docs.length === 0 ? (
+            [0, 1, 2, 3].map((i) => (
+              <div key={`skel-${i}`} className="skeleton-card" aria-hidden="true">
+                <div className="skeleton-line short" />
+                <div className="skeleton-line med" />
+                <div className="skeleton-line" />
+              </div>
+            ))
+          ) : filteredDocs.length === 0 ? (
+            <p className="muted" style={{ gridColumn: '1 / -1' }}>
+              No documents match <code>{debouncedFilter}</code>.
+            </p>
+          ) : (
+            filteredDocs.map((doc) => {
+              const isExpanded = expandedDocId === doc.id || focusedDocId === doc.id;
+              const isProtected = PROTECTED_DOC_IDS.has(doc.id);
+              return (
+                <div
+                  key={doc.id}
+                  className={`doc-item clickable ${focusedDocId === doc.id ? 'focused' : ''}`}
+                  onClick={() => {
+                    if (focusedDocId === doc.id) {
+                      onClearFocus?.();
+                      setExpandedDocId(null);
+                    } else {
+                      setExpandedDocId(expandedDocId === doc.id ? null : doc.id);
+                    }
+                  }}
+                >
+                  <div className="doc-item-top">
+                    <span className="badge">{doc.category}</span>
+                    <div className="doc-item-actions">
+                      <span className="muted mono">{doc.chunkCount}c</span>
+                      {isProtected ? (
+                        <span className="core-pill" title="Core policy SOP (protected)">
+                          Core
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-delete-mini"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            scheduleDelete(doc);
+                          }}
+                          title="Delete document (5s undo)"
+                          aria-label={`Delete ${doc.title}`}
+                        >
+                          ×
+                        </button>
+                      )}
                     </div>
-                    <h3>{doc.title}</h3>
-                    <code className="doc-id">{doc.id}</code>
-                    <p className={`doc-preview ${isExpanded ? 'expanded' : ''}`}>
-                      {isExpanded ? doc.content : `${doc.content.slice(0, 150)}…`}
-                    </p>
                   </div>
-                );
-              })}
+                  <h3>{doc.title}</h3>
+                  <code className="doc-id">{doc.id}</code>
+                  <p className={`doc-preview ${isExpanded ? 'expanded' : ''}`}>
+                    {isExpanded ? doc.content : `${doc.content.slice(0, 150)}…`}
+                  </p>
+                </div>
+              );
+            })
+          )}
         </div>
 
         <form className="ingest-form" onSubmit={handleIngest}>
-          <h3>Ingest SOP or Vendor Spec</h3>
+          <div className="doc-item-top" style={{ marginBottom: 0 }}>
+            <h3>Ingest Custom SOP or Vendor Spec</h3>
+            {(title.trim() || content.trim()) && (
+              <button
+                type="button"
+                className="icon-btn-subtle"
+                onClick={() => {
+                  setTitle('');
+                  setContent('');
+                  setDraftDirty(false);
+                  try {
+                    localStorage.removeItem(DRAFT_STORAGE_KEY);
+                  } catch {
+                    // Ignore
+                  }
+                }}
+              >
+                Clear draft
+              </button>
+            )}
+          </div>
           <div className="form-row">
             <input
               type="text"
               placeholder="Document title (e.g., Q1 Customs Brokerage SOP)"
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setDraftDirty(true);
+              }}
               required
             />
             <input
               type="text"
               placeholder="Category"
               value={category}
-              onChange={(e) => setCategory(e.target.value)}
+              onChange={(e) => {
+                setCategory(e.target.value);
+                setDraftDirty(true);
+              }}
             />
           </div>
           <textarea
             rows={4}
             placeholder="Paste policy paragraphs, RFQ pricing tables, or SOP rules…"
             value={content}
-            onChange={(e) => setContent(e.target.value)}
+            onChange={(e) => {
+              setContent(e.target.value);
+              setDraftDirty(true);
+            }}
             required
           />
           <button

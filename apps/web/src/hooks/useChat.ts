@@ -66,9 +66,6 @@ export function useChat() {
         const saved = await res.json();
         if (saved?.id) {
           setThreadId(saved.id);
-          const url = new URL(window.location.href);
-          url.searchParams.set('thread', saved.id);
-          window.history.replaceState({}, '', url.toString());
         }
         await fetchThreads();
       } catch {
@@ -86,9 +83,6 @@ export function useChat() {
       const data = await res.json();
       setThreadId(data.id);
       setMessages([WELCOME_MESSAGE, ...(data.messages ?? [])]);
-      const url = new URL(window.location.href);
-      url.searchParams.set('thread', data.id);
-      window.history.replaceState({}, '', url.toString());
       return true;
     } catch {
       return false;
@@ -115,6 +109,42 @@ export function useChat() {
     },
     [threadId, fetchThreads],
   );
+
+  const renameThread = useCallback(
+    async (id: string, title: string) => {
+      const clean = title.trim();
+      if (!clean) return false;
+      try {
+        const res = await fetch(
+          apiUrl(`/chat/threads/${encodeURIComponent(id)}`),
+          {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: clean }),
+          },
+        );
+        if (!res.ok) return false;
+        await fetchThreads();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [fetchThreads],
+  );
+
+  const removeThreadLocal = useCallback((id: string) => {
+    setThreads((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const restoreThreadLocal = useCallback((thread: ThreadSummary) => {
+    setThreads((prev) => {
+      if (prev.some((t) => t.id === thread.id)) return prev;
+      return [thread, ...prev].sort((a, b) =>
+        b.updatedAt.localeCompare(a.updatedAt),
+      );
+    });
+  }, []);
 
   useEffect(() => {
     void fetchThreads();
@@ -175,7 +205,16 @@ export function useChat() {
       });
 
       if (!response.ok || !response.body) {
-        throw new Error(`Request failed: ${response.status}`);
+        if (
+          response.status === 502 ||
+          response.status === 503 ||
+          response.status === 504
+        ) {
+          throw new Error(
+            `Backend server is unavailable (HTTP ${response.status}). Make sure the API server is running on port 3000, then click Retry.`,
+          );
+        }
+        throw new Error(`Request failed (HTTP ${response.status})`);
       }
 
       const reader = response.body.getReader();
@@ -271,7 +310,10 @@ export function useChat() {
     threadId,
     threads,
     loadThread,
+    renameThread,
     deleteThread,
+    removeThreadLocal,
+    restoreThreadLocal,
     isStreaming,
     streamingContent,
     liveTrace,
