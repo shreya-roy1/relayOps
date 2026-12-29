@@ -1,5 +1,7 @@
 # RelayOps — Supply Chain Agentic RAG Studio
 
+[![RelayOps Demo](brag-output/brag-preview.gif)](https://github.com/shreya-roy1/relayOps/raw/main/brag-output/brag.mp4)
+
 Full-stack **Agentic RAG & Tool-Calling Copilot** for supply chain, procurement, cold-chain quality, and ERP operations — built with **NestJS**, **React 19**, **TypeScript**, **PostgreSQL (`pgvector` + `tsvector`)**, and **Google Gemini**.
 
 Designed to run reliably both **with cloud keys** (Gemini + Neon PostgreSQL) and **zero-dependency offline/demo mode** (deterministic 128-d hash embeddings, in-memory BM25 + vector index, and deterministic tool-calling fallback).

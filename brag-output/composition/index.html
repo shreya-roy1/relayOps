@@ -1,0 +1,1646 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <style>
+      :root {
+        --bg: #0e0c14;
+        --bg-elevated: #161320;
+        --surface: #1e1a2b;
+        --surface-hover: #272238;
+        --border: rgba(216, 208, 236, 0.11);
+        --border-strong: rgba(216, 208, 236, 0.22);
+        --text: #f5f4f8;
+        --text-secondary: #dcd8e6;
+        --muted: #9891ab;
+        --accent: #f4976c;
+        --accent-strong: #eb7d4b;
+        --accent-soft: rgba(244, 151, 108, 0.14);
+        --success: #3ba57a;
+        --success-soft: rgba(59, 165, 122, 0.16);
+        --warning: #eab354;
+        --warning-soft: rgba(234, 179, 84, 0.16);
+        --purple: #a78bfa;
+        --purple-soft: rgba(167, 139, 250, 0.16);
+        --danger: #dc5858;
+        --danger-soft: rgba(220, 88, 88, 0.16);
+        --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+        --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: var(--font-sans);
+        -webkit-font-smoothing: antialiased;
+      }
+
+      #root {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        background: var(--bg);
+        overflow: hidden;
+      }
+
+      .scene {
+        position: absolute;
+        inset: 0;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .mono {
+        font-family: var(--font-mono);
+      }
+
+      /* Scene 1: Hook */
+      .hook-scene {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 28px;
+        padding: 80px;
+      }
+
+      .hook-kicker {
+        font-family: var(--font-mono);
+        font-size: 20px;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--accent);
+        background: var(--accent-soft);
+        border: 1px solid rgba(244, 151, 108, 0.35);
+        padding: 10px 22px;
+        border-radius: 999px;
+      }
+
+      .hook-title {
+        font-size: 84px;
+        font-weight: 700;
+        letter-spacing: -0.035em;
+        line-height: 1.06;
+        text-align: center;
+        color: var(--text);
+        max-width: 1380px;
+      }
+
+      .hook-sub {
+        font-size: 30px;
+        color: var(--muted);
+        text-align: center;
+        max-width: 980px;
+        line-height: 1.45;
+      }
+
+      .brand-lockup {
+        display: flex;
+        align-items: center;
+        gap: 18px;
+        margin-top: 8px;
+      }
+
+      .brand-mark-lg {
+        width: 66px;
+        height: 66px;
+        border-radius: 16px;
+        background: linear-gradient(135deg, rgba(244, 151, 108, 0.18), rgba(167, 139, 250, 0.16));
+        border: 1.5px solid rgba(244, 151, 108, 0.42);
+        display: grid;
+        place-items: center;
+      }
+
+      .brand-name-lg {
+        font-size: 46px;
+        font-weight: 700;
+        letter-spacing: -0.03em;
+      }
+
+      /* 1:1 RelayOps App Frame */
+      .app-frame {
+        position: absolute;
+        inset: 34px 54px 112px 54px;
+        background: var(--bg);
+        border: 1px solid var(--border-strong);
+        border-radius: 18px;
+        display: flex;
+        overflow: hidden;
+        box-shadow: 0 32px 80px rgba(0, 0, 0, 0.6);
+      }
+
+      /* Left Sidebar (slider-panel) */
+      .slider-panel {
+        width: 318px;
+        flex-shrink: 0;
+        background: var(--bg-elevated);
+        border-right: 1px solid var(--border);
+        padding: 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 13px;
+      }
+
+      .panel-brand {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .brand-home-btn {
+        display: flex;
+        align-items: center;
+        gap: 11px;
+      }
+
+      .brand-mark {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: linear-gradient(135deg, rgba(244, 151, 108, 0.18), rgba(167, 139, 250, 0.15));
+        border: 1px solid rgba(244, 151, 108, 0.36);
+        display: grid;
+        place-items: center;
+        color: var(--accent);
+      }
+
+      .panel-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--text);
+        line-height: 1.15;
+      }
+
+      .panel-subtitle {
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .panel-icon-btn {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--muted);
+        display: grid;
+        place-items: center;
+      }
+
+      .new-chat-btn {
+        width: 100%;
+        padding: 9px 14px;
+        border-radius: 9px;
+        background: var(--accent-strong);
+        color: #161320;
+        font-weight: 700;
+        font-size: 14px;
+        text-align: center;
+      }
+
+      .panel-section {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .panel-section-label {
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--muted);
+        display: flex;
+        justify-content: space-between;
+        padding: 0 4px;
+      }
+
+      .panel-nav {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .panel-nav-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 8px 11px;
+        border-radius: 8px;
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--muted);
+        border: 1px solid transparent;
+      }
+
+      .panel-nav-item.active {
+        background: var(--surface);
+        border-color: var(--border-strong);
+        color: var(--text);
+        font-weight: 600;
+      }
+
+      .panel-controls {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 10px 11px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .panel-select {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 7px;
+        padding: 6px 10px;
+        font-size: 12.5px;
+        color: var(--text);
+        display: flex;
+        justify-content: space-between;
+      }
+
+      .slider-row {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .slider-head {
+        display: flex;
+        justify-content: space-between;
+        color: var(--text-secondary);
+      }
+
+      .slider-track {
+        height: 5px;
+        border-radius: 999px;
+        background: var(--surface-hover);
+      }
+
+      .slider-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+      }
+
+      .panel-runtime {
+        border-top: 1px solid var(--border);
+        padding-top: 7px;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .runtime-row {
+        display: flex;
+        justify-content: space-between;
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+
+      .runtime-row code {
+        color: var(--accent);
+        font-family: var(--font-mono);
+      }
+
+      .panel-history-list {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+      }
+
+      .panel-history-item {
+        padding: 7px 10px;
+        border-radius: 8px;
+        border: 1px solid transparent;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .panel-history-item.active {
+        background: var(--surface);
+        border-color: var(--border);
+      }
+
+      .history-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .history-meta {
+        font-size: 11px;
+        color: var(--muted);
+        font-family: var(--font-mono);
+      }
+
+      /* Right Workspace Content */
+      .workspace-content {
+        flex: 1;
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+        background: var(--bg);
+      }
+
+      .studio-topbar {
+        height: 58px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--border);
+        background: var(--bg-elevated);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .topbar-left {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .breadcrumb-title {
+        display: flex;
+        align-items: center;
+        gap: 9px;
+        font-size: 16px;
+      }
+
+      .breadcrumb-root {
+        color: var(--muted);
+        font-weight: 500;
+      }
+
+      .breadcrumb-sep {
+        color: var(--muted);
+      }
+
+      .topbar-title {
+        font-size: 16px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .header-status {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .btn-compact {
+        padding: 6px 12px;
+        border-radius: 8px;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        color: var(--text-secondary);
+        font-size: 13px;
+        font-weight: 600;
+      }
+
+      .btn-primary-sm {
+        padding: 7px 14px;
+        border-radius: 8px;
+        background: var(--accent-strong);
+        color: #161320;
+        font-size: 13px;
+        font-weight: 700;
+      }
+
+      .status-pill {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        color: var(--text-secondary);
+      }
+
+      .live-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: var(--success);
+      }
+
+      .studio-main {
+        flex: 1;
+        padding: 20px 26px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        overflow: hidden;
+      }
+
+      /* Chat Workspace */
+      .chat-shell {
+        flex: 1;
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        background: var(--bg-elevated);
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      .chat-messages {
+        flex: 1;
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
+
+      .msg-user {
+        align-self: flex-end;
+        max-width: 78%;
+        background: rgba(244, 151, 108, 0.12);
+        border: 1px solid rgba(244, 151, 108, 0.32);
+        border-radius: 12px;
+        padding: 15px 20px;
+        font-size: 18px;
+        line-height: 1.45;
+        color: var(--text);
+      }
+
+      .msg-assistant {
+        align-self: flex-start;
+        width: 92%;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 18px 22px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .trace-box {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 12px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .trace-head {
+        display: flex;
+        justify-content: space-between;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--muted);
+      }
+
+      .trace-step {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        font-size: 15px;
+        color: var(--text-secondary);
+      }
+
+      .answer-body {
+        font-size: 17px;
+        line-height: 1.55;
+        color: var(--text-secondary);
+      }
+
+      .answer-body strong {
+        color: var(--text);
+      }
+
+      .citations-row {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+      }
+
+      .citation-pill {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        padding: 5px 11px;
+        border-radius: 7px;
+        background: var(--accent-soft);
+        border: 1px solid rgba(244, 151, 108, 0.3);
+        color: var(--accent);
+      }
+
+      .chat-input-bar {
+        padding: 14px 18px;
+        border-top: 1px solid var(--border);
+        background: var(--bg);
+        display: flex;
+        gap: 12px;
+        align-items: center;
+      }
+
+      .chat-input-mock {
+        flex: 1;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 9px;
+        padding: 11px 16px;
+        font-size: 15px;
+        color: var(--muted);
+      }
+
+      .btn-send {
+        padding: 11px 22px;
+        border-radius: 9px;
+        background: var(--accent-strong);
+        color: #161320;
+        font-weight: 700;
+        font-size: 15px;
+      }
+
+      /* Shared Card & Header */
+      .card {
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 13px;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .card-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 16px;
+      }
+
+      .card-header h2 {
+        font-size: 18px;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      .card-sub {
+        font-size: 13.5px;
+        color: var(--muted);
+        margin-top: 3px;
+      }
+
+      .doc-item-actions {
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+
+      /* ERP Inventory 1:1 */
+      .erp-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+      }
+
+      .erp-card {
+        background: var(--bg);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 15px;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+      }
+
+      .erp-card.critical {
+        border-color: rgba(220, 88, 88, 0.38);
+      }
+      .erp-card.low {
+        border-color: rgba(234, 179, 84, 0.35);
+      }
+      .erp-card.healthy {
+        border-color: rgba(59, 165, 122, 0.35);
+      }
+
+      .erp-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+      }
+
+      .sku-code {
+        font-family: var(--font-mono);
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .erp-badge {
+        font-family: var(--font-mono);
+        font-size: 11px;
+        font-weight: 700;
+        padding: 3px 8px;
+        border-radius: 6px;
+      }
+
+      .erp-badge.critical {
+        background: var(--danger-soft);
+        color: #f28b8b;
+      }
+      .erp-badge.low {
+        background: var(--warning-soft);
+        color: #eab354;
+      }
+      .erp-badge.healthy {
+        background: var(--success-soft);
+        color: #5bc499;
+      }
+
+      .erp-name {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .erp-supplier {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      .dos-block {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        margin-top: 2px;
+      }
+
+      .dos-header {
+        display: flex;
+        justify-content: space-between;
+        font-size: 12.5px;
+        color: var(--text-secondary);
+      }
+
+      .gauge-track {
+        height: 7px;
+        border-radius: 999px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      .gauge-fill {
+        height: 100%;
+        border-radius: 999px;
+      }
+
+      .gauge-fill.critical {
+        background: #dc5858;
+      }
+      .gauge-fill.low {
+        background: #eab354;
+      }
+      .gauge-fill.healthy {
+        background: #3ba57a;
+      }
+
+      .dos-scale {
+        display: flex;
+        justify-content: space-between;
+        font-family: var(--font-mono);
+        font-size: 10.5px;
+        color: var(--muted);
+      }
+
+      .erp-stats {
+        display: grid;
+        grid-template-columns: repeat(2, 1fr);
+        gap: 8px;
+        border-top: 1px solid var(--border);
+        padding-top: 9px;
+      }
+
+      .erp-stat-item {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .erp-stat-label {
+        font-size: 11px;
+        color: var(--muted);
+      }
+
+      .erp-stat-val {
+        font-family: var(--font-mono);
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      /* Tables */
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 15px;
+      }
+
+      th,
+      td {
+        text-align: left;
+        padding: 11px 14px;
+        border-bottom: 1px solid var(--border);
+      }
+
+      th {
+        color: var(--muted);
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+      }
+
+      td {
+        color: var(--text-secondary);
+      }
+
+      /* Eval Lab 1:1 */
+      .controls-inline {
+        display: flex;
+        gap: 28px;
+        align-items: center;
+      }
+
+      .eval-slider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 13.5px;
+        color: var(--text-secondary);
+      }
+
+      .eval-slider-bar {
+        width: 140px;
+        height: 5px;
+        border-radius: 999px;
+        background: var(--surface-hover);
+      }
+
+      .eval-slider-fill {
+        height: 100%;
+        border-radius: 999px;
+        background: var(--accent);
+      }
+
+      .meta-bar {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        margin-bottom: 6px;
+      }
+
+      .meta-chip {
+        font-family: var(--font-mono);
+        font-size: 12px;
+        padding: 4px 10px;
+        border-radius: 6px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        color: var(--text-secondary);
+      }
+
+      .winner-row {
+        background: rgba(59, 165, 122, 0.06);
+      }
+
+      .strategy-tag {
+        font-family: var(--font-mono);
+        font-size: 12.5px;
+        font-weight: 700;
+        padding: 4px 9px;
+        border-radius: 6px;
+        display: inline-block;
+      }
+
+      .strategy-tag.bm25 {
+        background: var(--warning-soft);
+        color: #eab354;
+      }
+      .strategy-tag.vector {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+      .strategy-tag.hybrid {
+        background: var(--success-soft);
+        color: #5bc499;
+      }
+      .strategy-tag.rrf {
+        background: var(--purple-soft);
+        color: var(--purple);
+      }
+
+      .best-pill {
+        margin-left: 8px;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: var(--success-soft);
+        color: #5bc499;
+      }
+
+      .metric-cell {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        font-family: var(--font-mono);
+        font-size: 14px;
+      }
+
+      .score-bar-track {
+        width: 120px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--surface);
+        overflow: hidden;
+      }
+
+      .score-bar-fill {
+        height: 100%;
+        border-radius: 999px;
+      }
+
+      .score-bar-fill.recall {
+        background: var(--accent);
+      }
+      .score-bar-fill.mrr {
+        background: var(--purple);
+      }
+      .score-bar-fill.fact {
+        background: var(--success);
+      }
+
+      .studio-footer {
+        height: 42px;
+        padding: 0 24px;
+        border-top: 1px solid var(--border);
+        background: var(--bg-elevated);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+
+      /* Bottom Narrative Bar */
+      .narrative-bar {
+        position: absolute;
+        left: 54px;
+        right: 54px;
+        bottom: 28px;
+        height: 60px;
+        background: var(--bg-elevated);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 0 24px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+
+      .narrative-what {
+        font-size: 19px;
+        font-weight: 600;
+        color: var(--text);
+      }
+
+      .narrative-how {
+        font-family: var(--font-mono);
+        font-size: 15px;
+        color: var(--accent);
+      }
+
+      /* Outro */
+      .outro-scene {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 24px;
+      }
+
+      .outro-url {
+        font-family: var(--font-mono);
+        font-size: 28px;
+        color: var(--accent);
+        background: var(--accent-soft);
+        border: 1px solid rgba(244, 151, 108, 0.36);
+        padding: 12px 28px;
+        border-radius: 12px;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="22"
+      data-width="1920"
+      data-height="1080"
+    >
+      <audio
+        id="bg-music"
+        src="./assets/music/bg.mp3"
+        data-start="0"
+        data-duration="22"
+        data-volume="0.22"
+      ></audio>
+
+      <!-- Scene 1: Hook (0s - 3.2s) -->
+      <section id="scene-hook" class="scene clip hook-scene" data-start="0" data-duration="3.2">
+        <div class="hook-kicker">Supply Chain &amp; Procurement AI</div>
+        <h1 class="hook-title">Procurement has an RFQ problem.</h1>
+        <p class="hook-sub">
+          Generic chatbots guess vendor prices. RelayOps runs live ERP checks, cites exact SOPs, and benchmarks every retrieval strategy.
+        </p>
+        <div class="brand-lockup">
+          <div class="brand-mark-lg">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#f4976c" stroke-width="2.1">
+              <path d="M12 2L3 7l9 5 9-5-9-5z" />
+              <path d="M3 17l9 5 9-5" />
+              <path d="M3 12l9 5 9-5" />
+            </svg>
+          </div>
+          <span class="brand-name-lg">RelayOps</span>
+        </div>
+      </section>
+
+      <!-- Scene 2: Agent Chat (3.2s - 9.2s) -->
+      <section id="scene-chat" class="scene clip" data-start="3.2" data-duration="6.0">
+        <div class="app-frame">
+          <aside class="slider-panel">
+            <div class="panel-brand">
+              <div class="brand-home-btn">
+                <div class="brand-mark">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L3 7l9 5 9-5-9-5z" />
+                    <path d="M3 17l9 5 9-5" />
+                    <path d="M3 12l9 5 9-5" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="panel-title">RelayOps</div>
+                  <div class="panel-subtitle">Supply Chain Workspace</div>
+                </div>
+              </div>
+              <div class="panel-icon-btn">‹</div>
+            </div>
+            <div class="new-chat-btn">+ New Chat</div>
+            <div class="panel-section">
+              <div class="panel-section-label">Workspace Modes</div>
+              <div class="panel-nav">
+                <div class="panel-nav-item active">Agent Chat</div>
+                <div class="panel-nav-item">ERP Inventory</div>
+                <div class="panel-nav-item">Knowledge Base</div>
+                <div class="panel-nav-item">Eval Lab</div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label">Agent &amp; Retrieval</div>
+              <div class="panel-controls">
+                <div class="panel-select"><span>Hybrid (Weighted)</span><span>▾</span></div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Top-K Chunks</span><strong class="mono">4</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 50%"></div></div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Hybrid Alpha</span><strong class="mono">0.60</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 60%"></div></div>
+                </div>
+                <div class="panel-runtime">
+                  <div class="runtime-row"><span>Agent</span><code>gemini-react</code></div>
+                  <div class="runtime-row"><span>Store</span><code>neon-pgvector</code></div>
+                  <div class="runtime-row"><span>Indexed Docs</span><code>4</code></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label"><span>Chat History</span><span class="mono">3</span></div>
+              <div class="panel-history-list">
+                <div class="panel-history-item active">
+                  <div class="history-title">SNS-TEMP-400 Excursion</div>
+                  <div class="history-meta">2 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item">
+                  <div class="history-title">RFQ-2026-884 Landed Cost</div>
+                  <div class="history-meta">4 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item">
+                  <div class="history-title">3-Way Invoice Tolerance</div>
+                  <div class="history-meta">2 msgs · 12/28/2026</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace-content">
+            <header class="studio-topbar">
+              <div class="topbar-left">
+                <div class="panel-icon-btn">◧</div>
+                <div class="breadcrumb-title">
+                  <span class="breadcrumb-root">RelayOps</span>
+                  <span class="breadcrumb-sep">/</span>
+                  <span class="topbar-title">Agent Chat</span>
+                </div>
+              </div>
+              <div class="header-status">
+                <span class="btn-compact">⌘K</span>
+                <span class="btn-compact">Share Link</span>
+                <span class="status-pill"><span class="live-dot"></span>gemini-react</span>
+              </div>
+            </header>
+
+            <main class="studio-main">
+              <div class="chat-shell">
+                <div class="chat-messages">
+                  <div id="chat-q" class="msg-user">
+                    We have a 9.2°C excursion for 35 minutes on SNS-TEMP-400. What does the cold-chain playbook require, and what is our stockout risk?
+                  </div>
+                  <div id="chat-a" class="msg-assistant">
+                    <div class="trace-box">
+                      <div class="trace-head">
+                        <span>Agent Execution Trace (2 tool calls)</span>
+                        <span class="mono">SSE Stream · Hybrid (alpha=0.6)</span>
+                      </div>
+                      <div id="trace-1" class="trace-step">
+                        <span class="live-dot"></span>
+                        <span class="mono">search_knowledge_base</span>
+                        <span>— Retrieved 4 chunks from Neon pgvector (101.3 ms)</span>
+                      </div>
+                      <div id="trace-2" class="trace-step">
+                        <span class="live-dot"></span>
+                        <span class="mono">check_inventory_and_lead_times</span>
+                        <span>— Inspected SNS-TEMP-400 in ERP (0.1 ms)</span>
+                      </div>
+                    </div>
+                    <div class="answer-body">
+                      <strong>Minor Excursion (8.1°C–10.0°C ≤ 45 min):</strong> Place lot on <strong>QA Quarantine Hold (Q-HOLD)</strong>, download logger CSV within 2h, and run MKT stability check.<br />
+                      <strong>ERP Alert:</strong> <span class="mono">SNS-TEMP-400</span> has <strong>140 units</strong> (7.0 days of supply) — <strong>CRITICAL_STOCKOUT_RISK</strong>. Trigger 30/70 air-ocean split.
+                    </div>
+                    <div class="citations-row">
+                      <span class="citation-pill">[cold-chain-risk-playbook] 0.74</span>
+                      <span class="citation-pill">[freight-and-sla-policy] 0.37</span>
+                      <span class="citation-pill">[invoice-discrepancy-sop] 0.36</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="chat-input-bar">
+                  <div class="chat-input-mock">Ask about RFQ landed costs, ERP stockouts, freight SLAs, or cold-chain risks… (⌘K)</div>
+                  <div class="btn-send">Send</div>
+                </div>
+              </div>
+            </main>
+
+            <footer class="studio-footer">
+              <span>© 2026 RelayOps · Supply Chain Operations Workspace</span>
+              <span>Grounded retrieval with citations · Keyboard: ⌘K or /</span>
+            </footer>
+          </div>
+        </div>
+        <div class="narrative-bar">
+          <span class="narrative-what">Multi-turn ReAct agent with live tool execution trace</span>
+          <span class="narrative-how">NestJS SSE + Gemini Function Calling + Neon pgvector</span>
+        </div>
+      </section>
+
+      <!-- Scene 3: ERP Inventory & RFQ (9.2s - 13.7s) -->
+      <section id="scene-erp" class="scene clip" data-start="9.2" data-duration="4.5">
+        <div class="app-frame">
+          <aside class="slider-panel">
+            <div class="panel-brand">
+              <div class="brand-home-btn">
+                <div class="brand-mark">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L3 7l9 5 9-5-9-5z" />
+                    <path d="M3 17l9 5 9-5" />
+                    <path d="M3 12l9 5 9-5" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="panel-title">RelayOps</div>
+                  <div class="panel-subtitle">Supply Chain Workspace</div>
+                </div>
+              </div>
+              <div class="panel-icon-btn">‹</div>
+            </div>
+            <div class="new-chat-btn">+ New Chat</div>
+            <div class="panel-section">
+              <div class="panel-section-label">Workspace Modes</div>
+              <div class="panel-nav">
+                <div class="panel-nav-item">Agent Chat</div>
+                <div class="panel-nav-item active">ERP Inventory</div>
+                <div class="panel-nav-item">Knowledge Base</div>
+                <div class="panel-nav-item">Eval Lab</div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label">Agent &amp; Retrieval</div>
+              <div class="panel-controls">
+                <div class="panel-select"><span>Hybrid (Weighted)</span><span>▾</span></div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Top-K Chunks</span><strong class="mono">4</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 50%"></div></div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Hybrid Alpha</span><strong class="mono">0.60</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 60%"></div></div>
+                </div>
+                <div class="panel-runtime">
+                  <div class="runtime-row"><span>Agent</span><code>gemini-react</code></div>
+                  <div class="runtime-row"><span>Store</span><code>neon-pgvector</code></div>
+                  <div class="runtime-row"><span>Indexed Docs</span><code>4</code></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label"><span>Chat History</span><span class="mono">3</span></div>
+              <div class="panel-history-list">
+                <div class="panel-history-item">
+                  <div class="history-title">SNS-TEMP-400 Excursion</div>
+                  <div class="history-meta">2 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item active">
+                  <div class="history-title">RFQ-2026-884 Landed Cost</div>
+                  <div class="history-meta">4 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item">
+                  <div class="history-title">3-Way Invoice Tolerance</div>
+                  <div class="history-meta">2 msgs · 12/28/2026</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace-content">
+            <header class="studio-topbar">
+              <div class="topbar-left">
+                <div class="panel-icon-btn">◧</div>
+                <div class="breadcrumb-title">
+                  <span class="breadcrumb-root">RelayOps</span>
+                  <span class="breadcrumb-sep">/</span>
+                  <span class="topbar-title">ERP Inventory</span>
+                </div>
+              </div>
+              <div class="header-status">
+                <span class="btn-compact">⌘K</span>
+                <span class="status-pill"><span class="live-dot"></span>gemini-react</span>
+              </div>
+            </header>
+
+            <main class="studio-main">
+              <div class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Live ERP Inventory Snapshot</h2>
+                    <div class="card-sub">Tool-calling dataset behind <span class="mono">check_inventory_and_lead_times</span></div>
+                  </div>
+                  <div class="doc-item-actions">
+                    <span class="status-pill" style="color: #f28b8b">1 critical SKU</span>
+                    <span class="btn-compact">Refresh</span>
+                  </div>
+                </div>
+
+                <div class="erp-grid">
+                  <div id="erp-c1" class="erp-card critical">
+                    <div class="erp-top">
+                      <span class="sku-code">SNS-TEMP-400</span>
+                      <span class="erp-badge critical">Critical Risk</span>
+                    </div>
+                    <div class="erp-name">Calibrated Cold-Chain Temp Sensor</div>
+                    <div class="erp-supplier">Supplier: Bharat Precision Electronics</div>
+                    <div class="dos-block">
+                      <div class="dos-header"><span>Days of Supply</span><strong class="mono">7d</strong></div>
+                      <div class="gauge-track"><div class="gauge-fill critical" style="width: 18%"></div></div>
+                      <div class="dos-scale"><span>0d</span><span>10d risk</span><span>20d low</span><span>40d+</span></div>
+                    </div>
+                    <div class="erp-stats">
+                      <div class="erp-stat-item"><span class="erp-stat-label">On Hand</span><span class="erp-stat-val">140 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Daily Demand</span><span class="erp-stat-val">20/day</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Open PO</span><span class="erp-stat-val">250 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Lead Time</span><span class="erp-stat-val">21d</span></div>
+                    </div>
+                  </div>
+
+                  <div id="erp-c2" class="erp-card low">
+                    <div class="erp-top">
+                      <span class="sku-code">VALVE-IND-22</span>
+                      <span class="erp-badge low">Low Stock</span>
+                    </div>
+                    <div class="erp-name">Stainless Cryo Check Valve</div>
+                    <div class="erp-supplier">Supplier: Apex Components</div>
+                    <div class="dos-block">
+                      <div class="dos-header"><span>Days of Supply</span><strong class="mono">19d</strong></div>
+                      <div class="gauge-track"><div class="gauge-fill low" style="width: 48%"></div></div>
+                      <div class="dos-scale"><span>0d</span><span>10d risk</span><span>20d low</span><span>40d+</span></div>
+                    </div>
+                    <div class="erp-stats">
+                      <div class="erp-stat-item"><span class="erp-stat-label">On Hand</span><span class="erp-stat-val">190 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Daily Demand</span><span class="erp-stat-val">10/day</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Open PO</span><span class="erp-stat-val">0 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Lead Time</span><span class="erp-stat-val">14d</span></div>
+                    </div>
+                  </div>
+
+                  <div id="erp-c3" class="erp-card healthy">
+                    <div class="erp-top">
+                      <span class="sku-code">PKG-COLD-08</span>
+                      <span class="erp-badge healthy">Healthy</span>
+                    </div>
+                    <div class="erp-name">Phase-Change Insulated Shipper</div>
+                    <div class="erp-supplier">Supplier: Apex Components</div>
+                    <div class="dos-block">
+                      <div class="dos-header"><span>Days of Supply</span><strong class="mono">33.6d</strong></div>
+                      <div class="gauge-track"><div class="gauge-fill healthy" style="width: 84%"></div></div>
+                      <div class="dos-scale"><span>0d</span><span>10d risk</span><span>20d low</span><span>40d+</span></div>
+                    </div>
+                    <div class="erp-stats">
+                      <div class="erp-stat-item"><span class="erp-stat-label">On Hand</span><span class="erp-stat-val">1,850 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Daily Demand</span><span class="erp-stat-val">55/day</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Open PO</span><span class="erp-stat-val">500 u</span></div>
+                      <div class="erp-stat-item"><span class="erp-stat-label">Lead Time</span><span class="erp-stat-val">7d</span></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div id="rfq-card" class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Interactive RFQ Landed Cost Calculator</h2>
+                    <div class="card-sub">SKU: SNS-TEMP-400 · 500 units · Ocean/Ground</div>
+                  </div>
+                </div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Vendor</th>
+                      <th>Unit Price</th>
+                      <th>Tariff</th>
+                      <th>Defect Rate</th>
+                      <th>Defect-Adj Unit</th>
+                      <th>Total Landed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Bharat Precision Electronics</strong></td>
+                      <td class="mono">$34.00</td>
+                      <td class="mono">6.5%</td>
+                      <td class="mono">1.1%</td>
+                      <td class="mono"><strong>$39.04</strong></td>
+                      <td class="mono">$19,305</td>
+                    </tr>
+                    <tr>
+                      <td>ShenZhen MicroTech</td>
+                      <td class="mono">$29.80</td>
+                      <td class="mono">25.0%</td>
+                      <td class="mono">2.8%</td>
+                      <td class="mono">$40.48</td>
+                      <td class="mono">$19,675</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </main>
+
+            <footer class="studio-footer">
+              <span>© 2026 RelayOps · Supply Chain Operations Workspace</span>
+              <span>Grounded retrieval with citations · Keyboard: ⌘K or /</span>
+            </footer>
+          </div>
+        </div>
+        <div class="narrative-bar">
+          <span class="narrative-what">ERP stockout monitoring &amp; defect-adjusted landed cost math</span>
+          <span class="narrative-how">Deterministic tool math: (unit + tariff + freight) / (1 - defect%)</span>
+        </div>
+      </section>
+
+      <!-- Scene 4: Eval Lab 1:1 (13.7s - 18.7s) -->
+      <section id="scene-eval" class="scene clip" data-start="13.7" data-duration="5.0">
+        <div class="app-frame">
+          <aside class="slider-panel">
+            <div class="panel-brand">
+              <div class="brand-home-btn">
+                <div class="brand-mark">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L3 7l9 5 9-5-9-5z" />
+                    <path d="M3 17l9 5 9-5" />
+                    <path d="M3 12l9 5 9-5" />
+                  </svg>
+                </div>
+                <div>
+                  <div class="panel-title">RelayOps</div>
+                  <div class="panel-subtitle">Supply Chain Workspace</div>
+                </div>
+              </div>
+              <div class="panel-icon-btn">‹</div>
+            </div>
+            <div class="new-chat-btn">+ New Chat</div>
+            <div class="panel-section">
+              <div class="panel-section-label">Workspace Modes</div>
+              <div class="panel-nav">
+                <div class="panel-nav-item">Agent Chat</div>
+                <div class="panel-nav-item">ERP Inventory</div>
+                <div class="panel-nav-item">Knowledge Base</div>
+                <div class="panel-nav-item active">Eval Lab</div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label">Agent &amp; Retrieval</div>
+              <div class="panel-controls">
+                <div class="panel-select"><span>Hybrid (Weighted)</span><span>▾</span></div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Top-K Chunks</span><strong class="mono">4</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 50%"></div></div>
+                </div>
+                <div class="slider-row">
+                  <div class="slider-head"><span>Hybrid Alpha</span><strong class="mono">0.60</strong></div>
+                  <div class="slider-track"><div class="slider-fill" style="width: 60%"></div></div>
+                </div>
+                <div class="panel-runtime">
+                  <div class="runtime-row"><span>Agent</span><code>gemini-react</code></div>
+                  <div class="runtime-row"><span>Store</span><code>neon-pgvector</code></div>
+                  <div class="runtime-row"><span>Indexed Docs</span><code>4</code></div>
+                </div>
+              </div>
+            </div>
+            <div class="panel-section">
+              <div class="panel-section-label"><span>Chat History</span><span class="mono">3</span></div>
+              <div class="panel-history-list">
+                <div class="panel-history-item">
+                  <div class="history-title">SNS-TEMP-400 Excursion</div>
+                  <div class="history-meta">2 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item">
+                  <div class="history-title">RFQ-2026-884 Landed Cost</div>
+                  <div class="history-meta">4 msgs · 12/29/2026</div>
+                </div>
+                <div class="panel-history-item active">
+                  <div class="history-title">3-Way Invoice Tolerance</div>
+                  <div class="history-meta">2 msgs · 12/28/2026</div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          <div class="workspace-content">
+            <header class="studio-topbar">
+              <div class="topbar-left">
+                <div class="panel-icon-btn">◧</div>
+                <div class="breadcrumb-title">
+                  <span class="breadcrumb-root">RelayOps</span>
+                  <span class="breadcrumb-sep">/</span>
+                  <span class="topbar-title">Eval Lab</span>
+                </div>
+              </div>
+              <div class="header-status">
+                <span class="btn-compact">⌘K</span>
+                <span class="status-pill"><span class="live-dot"></span>gemini-react</span>
+              </div>
+            </header>
+
+            <main class="studio-main">
+              <div id="eval-card" class="card">
+                <div class="card-header">
+                  <div>
+                    <h2>Retrieval Strategy Benchmark</h2>
+                    <div class="card-sub">
+                      Evaluate <strong>BM25</strong>, <strong>Vector</strong>, <strong>Weighted Hybrid</strong>, and <strong>RRF</strong> across 6 golden supply-chain Q&amp;A cases.
+                    </div>
+                  </div>
+                  <div class="doc-item-actions">
+                    <span class="btn-compact">Export CSV</span>
+                    <span class="btn-primary-sm">Run Benchmark</span>
+                  </div>
+                </div>
+
+                <div class="controls-inline">
+                  <div class="eval-slider">
+                    <span>Top-K <strong class="mono">3</strong></span>
+                    <div class="eval-slider-bar"><div class="eval-slider-fill" style="width: 45%"></div></div>
+                  </div>
+                  <div class="eval-slider">
+                    <span>Hybrid Alpha <strong class="mono">0.60</strong></span>
+                    <div class="eval-slider-bar"><div class="eval-slider-fill" style="width: 60%"></div></div>
+                  </div>
+                </div>
+
+                <div class="meta-bar">
+                  <span class="meta-chip">6 cases</span>
+                  <span class="meta-chip">neon-pgvector</span>
+                  <span class="meta-chip">gemini-text-embedding-004</span>
+                  <span class="meta-chip">Top-K 3</span>
+                  <span class="meta-chip">Alpha 0.6</span>
+                </div>
+
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Strategy</th>
+                      <th>Recall@3</th>
+                      <th>MRR</th>
+                      <th>Fact Coverage</th>
+                      <th>Avg Latency</th>
+                      <th>Context Tokens</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr id="row-bm25">
+                      <td><span class="strategy-tag bm25">BM25</span></td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>100.0%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill recall" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>1.000</span>
+                          <div class="score-bar-track"><div class="score-bar-fill mrr" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>91.7%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill fact" style="width: 91.7%"></div></div>
+                        </div>
+                      </td>
+                      <td class="mono">67.33 ms</td>
+                      <td class="mono">388</td>
+                    </tr>
+                    <tr id="row-vector">
+                      <td><span class="strategy-tag vector">VECTOR</span></td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>100.0%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill recall" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>1.000</span>
+                          <div class="score-bar-track"><div class="score-bar-fill mrr" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>92.5%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill fact" style="width: 92.5%"></div></div>
+                        </div>
+                      </td>
+                      <td class="mono">53.74 ms</td>
+                      <td class="mono">362</td>
+                    </tr>
+                    <tr id="row-hybrid" class="winner-row">
+                      <td><span class="strategy-tag hybrid">HYBRID</span><span class="best-pill">Best</span></td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>100.0%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill recall" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>1.000</span>
+                          <div class="score-bar-track"><div class="score-bar-fill mrr" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>95.8%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill fact" style="width: 95.8%"></div></div>
+                        </div>
+                      </td>
+                      <td class="mono">54.17 ms</td>
+                      <td class="mono">377</td>
+                    </tr>
+                    <tr id="row-rrf">
+                      <td><span class="strategy-tag rrf">RRF</span></td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>100.0%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill recall" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>1.000</span>
+                          <div class="score-bar-track"><div class="score-bar-fill mrr" style="width: 100%"></div></div>
+                        </div>
+                      </td>
+                      <td>
+                        <div class="metric-cell">
+                          <span>89.2%</span>
+                          <div class="score-bar-track"><div class="score-bar-fill fact" style="width: 89.2%"></div></div>
+                        </div>
+                      </td>
+                      <td class="mono">51.87 ms</td>
+                      <td class="mono">356</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </main>
+
+            <footer class="studio-footer">
+              <span>© 2026 RelayOps · Supply Chain Operations Workspace</span>
+              <span>Grounded retrieval with citations · Keyboard: ⌘K or /</span>
+            </footer>
+          </div>
+        </div>
+        <div class="narrative-bar">
+          <span class="narrative-what">Side-by-side retrieval ablation across 4 strategies</span>
+          <span class="narrative-how">SQL pgvector cosine + GIN tsvector + Reciprocal Rank Fusion</span>
+        </div>
+      </section>
+
+      <!-- Scene 5: Outro (18.7s - 22.0s) -->
+      <section id="scene-outro" class="scene clip outro-scene" data-start="18.7" data-duration="3.3">
+        <div class="brand-lockup">
+          <div class="brand-mark-lg">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#f4976c" stroke-width="2.1">
+              <path d="M12 2L3 7l9 5 9-5-9-5z" />
+              <path d="M3 17l9 5 9-5" />
+              <path d="M3 12l9 5 9-5" />
+            </svg>
+          </div>
+          <span class="brand-name-lg">RelayOps</span>
+        </div>
+        <h2 class="hook-title" style="font-size: 62px">
+          Every answer cited. Every strategy benchmarked.
+        </h2>
+        <div class="outro-url">relayops-rag.vercel.app</div>
+      </section>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Scene 1: Hook (0 - 3.2s)
+      tl.set('#scene-hook', { opacity: 1 }, 0)
+        .from('#scene-hook .hook-kicker', { y: 18, opacity: 0, duration: 0.45, ease: 'power3.out' }, 0.1)
+        .from('#scene-hook .hook-title', { y: 26, opacity: 0, duration: 0.55, ease: 'power3.out' }, 0.35)
+        .from('#scene-hook .hook-sub', { y: 18, opacity: 0, duration: 0.5, ease: 'power3.out' }, 0.7)
+        .from('#scene-hook .brand-lockup', { y: 14, opacity: 0, duration: 0.45, ease: 'power3.out' }, 1.05)
+        .to('#scene-hook', { opacity: 0, y: -24, duration: 0.45, ease: 'power2.in' }, 2.75);
+
+      // Scene 2: Agent Chat (3.2 - 9.2s)
+      tl.fromTo('#scene-chat', { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.55, ease: 'power3.out' }, 3.2)
+        .from('#chat-q', { y: 16, opacity: 0, duration: 0.4, ease: 'power2.out' }, 3.7)
+        .from('#chat-a', { y: 20, opacity: 0, duration: 0.45, ease: 'power2.out' }, 4.25)
+        .from('#trace-1', { x: -16, opacity: 0, duration: 0.35, ease: 'power2.out' }, 4.75)
+        .from('#trace-2', { x: -16, opacity: 0, duration: 0.35, ease: 'power2.out' }, 5.25)
+        .from('#scene-chat .citation-pill', { y: 10, opacity: 0, stagger: 0.12, duration: 0.3, ease: 'power2.out' }, 5.8)
+        .to('#scene-chat', { opacity: 0, x: -40, duration: 0.45, ease: 'power2.in' }, 8.75);
+
+      // Scene 3: ERP & RFQ (9.2 - 13.7s)
+      tl.fromTo('#scene-erp', { opacity: 0, x: 40 }, { opacity: 1, x: 0, duration: 0.5, ease: 'power3.out' }, 9.2)
+        .from('#erp-c1, #erp-c2, #erp-c3', { y: 18, opacity: 0, stagger: 0.14, duration: 0.4, ease: 'power2.out' }, 9.65)
+        .from('#rfq-card', { y: 22, opacity: 0, duration: 0.45, ease: 'power2.out' }, 10.35)
+        .to('#scene-erp', { opacity: 0, y: -30, duration: 0.45, ease: 'power2.in' }, 13.25);
+
+      // Scene 4: Eval Lab (13.7 - 18.7s)
+      tl.fromTo('#scene-eval', { opacity: 0, y: 30 }, { opacity: 1, y: 0, duration: 0.5, ease: 'power3.out' }, 13.7)
+        .from('#row-bm25, #row-vector, #row-hybrid, #row-rrf', { x: -18, opacity: 0, stagger: 0.16, duration: 0.38, ease: 'power2.out' }, 14.3)
+        .to('#scene-eval', { opacity: 0, scale: 0.97, duration: 0.45, ease: 'power2.in' }, 18.25);
+
+      // Scene 5: Outro (18.7 - 22.0s)
+      tl.fromTo('#scene-outro', { opacity: 0, scale: 0.96 }, { opacity: 1, scale: 1, duration: 0.55, ease: 'power3.out' }, 18.7);
+
+      window.__timelines['main'] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

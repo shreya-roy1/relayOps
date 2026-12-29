@@ -23,10 +23,15 @@
     }
   ],
   "rewrites": [
+    {
+      "source": "/demo",
+      "has": [{ "type": "query", "key": "portfolio" }],
+      "destination": "/demo.mp4"
+    },
     { "source": "/health", "destination": "/api/index" },
     { "source": "/chat/(.*)", "destination": "/api/index" },
     { "source": "/rag/(.*)", "destination": "/api/index" },
     { "source": "/eval/(.*)", "destination": "/api/index" },
-    { "source": "/((?!api/|assets/|favicon\\.svg).*)", "destination": "/index.html" }
+    { "source": "/((?!api/|assets/|favicon\\.svg|demo\\.mp4).*)", "destination": "/index.html" }
   ]
 }

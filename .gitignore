@@ -8,3 +8,7 @@ build
 .vscode
 .DS_Store
 npm-debug.log*
+
+brag-output/work/
+brag-output/composition/node_modules/
+brag-output/composition/.hyperframes/

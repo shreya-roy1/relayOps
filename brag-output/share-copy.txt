@@ -1,0 +1,1 @@
+Built RelayOps: an Agentic RAG & Procurement Copilot using NestJS, React 19, and Neon pgvector + tsvector—featuring live SSE ReAct tool traces, ERP stockout & RFQ landed-cost tools, and a 4-strategy retrieval Eval Lab.
